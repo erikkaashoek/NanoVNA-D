@@ -2426,11 +2426,30 @@ static UI_FUNCTION_ADV_CALLBACK(menu_stream_mode_acb)
   set_stream_mode(data);
 }
 
+#ifdef __PHASE_NOISE__
+// 0: restart averaging, 1: store/clear the residual floor (pn.c)
+static UI_FUNCTION_ADV_CALLBACK(menu_pn_acb)
+{
+  if (b) {
+    if (data == 1) b->icon = pn_floor_valid() ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
+    return;
+  }
+  if (stream_mode != STREAM_PN) return;
+  if (data == 0) pn_restart();
+  else pn_store_floor(!pn_floor_valid());
+}
+#endif
+
 const menuitem_t menu_mode[] = {
   { MT_ADV_CALLBACK, STREAM_NORMAL, "NORMAL",      menu_stream_mode_acb },
   { MT_ADV_CALLBACK, STREAM_BULK,   "BULK\nSTREAM", menu_stream_mode_acb },
 #ifdef __USB_AUDIO__
   { MT_ADV_CALLBACK, STREAM_AUDIO,  "USB\nAUDIO",  menu_stream_mode_acb },
+#endif
+#ifdef __PHASE_NOISE__
+  { MT_ADV_CALLBACK, STREAM_PN,     "PHASE\nNOISE", menu_stream_mode_acb },
+  { MT_ADV_CALLBACK, 0,             "PN\nRESTART",  menu_pn_acb },
+  { MT_ADV_CALLBACK, 1,             "PN STORE\nFLOOR", menu_pn_acb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };

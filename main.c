@@ -210,6 +210,15 @@ static THD_FUNCTION(Thread1, arg)
   while (1) {
     bool completed = false;
     uint16_t mask = get_sweep_mask();
+#ifdef __PHASE_NOISE__
+    // No sweep: the ISR feeds pn.c, which averages one full frame per pass.
+    // Not "completed", so the time-domain transform below never touches the
+    // measured[] overlay.
+    if (stream_mode == STREAM_PN) {
+      if (pn_process()) request_to_redraw(REDRAW_PLOT);
+      else __WFI();
+    } else
+#endif
 #ifdef __STREAM_MODES__
     if (stream_mode != STREAM_NORMAL) {
       // DSP is stopped, no sweep to run. Keep servicing the UI below so the
@@ -692,6 +701,9 @@ VNA_SHELL_FUNCTION(cmd_mode)
 #ifdef __USB_AUDIO__
                                       "|audio"
 #endif
+#ifdef __PHASE_NOISE__
+                                      "|pn"
+#endif
                                       ;
   if (argc == 1) {
     int i = get_str_index(argv[0], cmd_mode_list);
@@ -702,6 +714,21 @@ VNA_SHELL_FUNCTION(cmd_mode)
   }
   shell_printf("usage: mode {%s}" VNA_SHELL_NEWLINE_STR, cmd_mode_list);
 }
+
+#ifdef __PHASE_NOISE__
+VNA_SHELL_FUNCTION(cmd_pn)
+{
+  if (stream_mode != STREAM_PN) {
+    shell_printf("not in pn mode" VNA_SHELL_NEWLINE_STR);
+    return;
+  }
+  if (argc == 0) { pn_dump(); return; }
+  int i = get_str_index(argv[0], "restart|floor");
+  if (i == 0) pn_restart();
+  else if (i == 1) pn_store_floor(argc == 1);   // "pn floor off" clears it
+  else shell_printf("usage: pn [restart|floor [off]]" VNA_SHELL_NEWLINE_STR);
+}
+#endif
 #endif
 
 // Use macro, std isdigit more big
@@ -1428,6 +1455,12 @@ void i2s_lld_serve_rx_interrupt(uint32_t flags) {
     kk++;
   }
 #endif
+#ifdef __PHASE_NOISE__
+  if (stream_mode == STREAM_PN) {
+    pn_isr((flags & STM32_DMA_ISR_TCIF) ? rx_buffer + AUDIO_BUFFER_LEN : rx_buffer);
+    return;
+  }
+#endif
 #ifdef __STREAM_MODES__
   if (stream_mode != STREAM_NORMAL) {
     // DSP is stopped. STREAM_AUDIO is pulled straight out of rx_buffer by the
@@ -1639,6 +1672,11 @@ void set_stream_mode(uint8_t mode)
   bool was_low = (stream_mode == STREAM_AUDIO);
   bool now_low = (mode        == STREAM_AUDIO);
 #endif
+#ifdef __PHASE_NOISE__
+  bool pn_change = (mode == STREAM_PN) || (stream_mode == STREAM_PN);
+  if (stream_mode == STREAM_PN) pn_leave();
+  if (mode == STREAM_PN) pn_enter();    // before the ISR can see the new mode
+#endif
   stream_mode  = mode;
   stream_ready = false;
   stream_drops = 0;
@@ -1667,6 +1705,11 @@ void set_stream_mode(uint8_t mode)
     set_frequency(get_sweep_frequency(ST_START));   // apply the new LO
   }
   usb_audio_reset();
+#endif
+#ifdef __PHASE_NOISE__
+  // Phase noise splits the block into sub-blocks and needs the flat table;
+  // everything else wants the windowed one. Built from the current IF.
+  if (pn_change) generate_DSP_Table(IF_OFFSET);
 #endif
   // Restart the DSP from a clean slate when returning to normal operation
   reset_dsp_accumerator();
@@ -3755,6 +3798,9 @@ static const VNAShellCommand commands[] =
     {"resume"      , cmd_resume      , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
 #ifdef __STREAM_MODES__
     {"mode"        , cmd_mode        , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
+#endif
+#ifdef __PHASE_NOISE__
+    {"pn"          , cmd_pn          , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI},
 #endif
 #ifdef __DFU_SOFTWARE_MODE__
     {"dfu"         , cmd_dfu         , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI},

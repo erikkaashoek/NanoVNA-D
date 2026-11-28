@@ -43,7 +43,13 @@ void generate_DSP_Table(int offset){
   for (int i=0; i<AUDIO_SAMPLES_COUNT; i++){
     float s, c;
     vna_sincosf(w, &s, &c);
-    if ((current_props._fft_mode == FFT_AMP || current_props._fft_mode == FFT_B) && (VNA_MODE(VNA_MODE_WIDE)) ) {
+    // Unwindowed: the wide FFT modes, and phase noise, which splits the block
+    // into sub-blocks and needs a flat weight across each (pn.c).
+    if (((current_props._fft_mode == FFT_AMP || current_props._fft_mode == FFT_B) && (VNA_MODE(VNA_MODE_WIDE)))
+#ifdef __PHASE_NOISE__
+        || stream_mode == STREAM_PN
+#endif
+       ) {
 #ifdef AUDIO_32_BIT
       sincos_tbl[i][0] = s*(float)(0x7fffff);
       sincos_tbl[i][1] = c*(float)(0x7fffff);
@@ -367,6 +373,29 @@ dsp_process(audio_sample_t *capture, size_t length)         // Accumulated (down
 //  acc_ref_c += (int32_t)( ref_c>>4);
   sample_count++;
 }
+
+#ifdef __PHASE_NOISE__
+// Down-convert one block as PN_SUB consecutive sub-blocks with the unwindowed
+// table. At IF = n*4kHz each 48 sample sub-block holds whole IF cycles, so DC
+// and the 2*IF image fall in nulls of its rectangular response.
+void dsp_process_sub(const audio_sample_t *capture, float v[][4])
+{
+  uint32_t i = 0;
+  for (int k = 0; k < PN_SUB; k++) {
+    acc_t rs = 0, rc = 0, ss = 0, sc_ = 0;
+    const uint32_t end = i + AUDIO_SAMPLES_COUNT / PN_SUB;
+    do {
+      int32_t sc = ((int32_t *)sincos_tbl)[i];
+      int32_t sr = ((const int32_t *)capture)[i];
+      ss  = __smlaltb(ss,  sr, sc);   // samp * sin
+      sc_ = __smlaltt(sc_, sr, sc);   // samp * cos
+      rs  = __smlalbb(rs,  sr, sc);   //  ref * sin
+      rc  = __smlalbt(rc,  sr, sc);   //  ref * cos
+    } while (++i < end);
+    v[k][0] = rc; v[k][1] = rs; v[k][2] = sc_; v[k][3] = ss;
+  }
+}
+#endif
 #endif
 
 volatile phase_t summed_samp_angle;

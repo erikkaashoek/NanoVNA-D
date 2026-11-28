@@ -263,9 +263,13 @@ void update_grid(freq_t fstart, freq_t fstop)
   }
 }
 
+// 0: no line, 1: solid, 2: dotted (phase noise minor lines)
 static inline int
 rectangular_grid_x(int x)
 {
+#ifdef __PHASE_NOISE__
+  if (stream_mode == STREAM_PN) return pn_grid_x(x);   // log offset axis
+#endif
   x -= CELLOFFSETX;
   if ((uint32_t)x > WIDTH) return 0;
   if ((((x + grid_offset) * 10) % grid_width) < 10 || x == 0 || x == WIDTH)
@@ -480,6 +484,15 @@ static phase_t transform_a(int i, const phase_t *v) {
 }
 
 
+#ifdef __PHASE_NOISE__
+// Phase noise bins live in pn.c (overlaying measured[]), indexed by point
+static phase_t pn_live(int i, const phase_t *v)  { (void)v; return pn_value(i, false); }
+static phase_t pn_floor(int i, const phase_t *v) { (void)v; return pn_value(i, true); }
+#define IS_PN_TRACE(type) ((type) == TRC_PN || (type) == TRC_PN_FLOOR)
+#else
+#define IS_PN_TRACE(type) false
+#endif
+
 //**************************************************************************************
 // Delta frequency
 //**************************************************************************************
@@ -534,6 +547,10 @@ const trace_info_t trace_info_list[MAX_TRACE_TYPE] =
 [TRC_TRANSFORM]={"FFT D PHASE", "%.1FdBc %.2FHz", "%.4F",     "",       -80,      20.0f,    transform_d },
 [TRC_FFT_AMP]  ={"FFT A PHASE", "%.1FdBc %.2FHz", "%.4F",     "",       -80,      20.0f,    transform_a },
 [TRC_FFT_B]    ={"FFT B PHASE", "%.1FdBc %.2FHz", "%.4F",     "",       -80,      20.0f,    transform_a },
+#ifdef __PHASE_NOISE__
+[TRC_PN]       ={"PN",          "%.1fdBc/Hz %.3FHz", "%.1f",   S_dB,     -90,      10.0f,    pn_live     },
+[TRC_PN_FLOOR] ={"FLOOR",       "%.1fdBc/Hz %.3FHz", "%.1f",   S_dB,     -90,      10.0f,    pn_floor    },
+#endif
 };
 
 
@@ -614,10 +631,21 @@ trace_into_index(int t) {
     int32_t y;
     float max = -1e30;
     float min = +1e30;
+    // Phase noise bins without data yet (the slow decades fill in last) are
+    // collapsed onto the first valid point instead of being drawn.
+    int first = 0;
+    if (IS_PN_TRACE(trace[t].type)) {
+#ifdef __PHASE_NOISE__
+      first = pn_first(trace[t].type == TRC_PN_FLOOR);
+#endif
+      if (first > stop) return;
+    }
+    const uint32_t x_first = x + dx * first;
     for (i = start; i <= stop; i++, x+= dx) {
       float v = 0;
+      int ii = i < first ? first : i;
 //      if (c) v = c(i, &array[4*i]);         // Get value
-      if (c) v = c(i, measured[i]);         // Get value
+      if (c) v = c(ii, measured[ii]);       // Get value
       if (stop<10 || i > 5) {
         if (min > v) min = v;
         if (max < v) max = v;
@@ -629,7 +657,7 @@ trace_into_index(int t) {
              if (y <      0) y = 0;
         else if (y > HEIGHT) y = HEIGHT;
       }
-      mark_set_index(index, i, (uint16_t)(x>>16), y);
+      mark_set_index(index, i, (uint16_t)((i < first ? x_first : x)>>16), y);
     }
     trace[t].min = min;
     trace[t].max = max;
@@ -728,6 +756,11 @@ trace_print_value_string(int xpos, int ypos, int t, int index, int index_ref)
 //    shell_printf("%f\r\n",v);
 //    if (index_ref >= 0 && v != INFINITY) v-=c(index, array[index_ref]); // Calculate delta value
     int fft_freq_div = ((VNA_MODE(VNA_MODE_WIDE))?1:2);
+#ifdef __PHASE_NOISE__
+    if (IS_PN_TRACE(type))
+      cell_printf(xpos, ypos, format, v, pn_freq(index));
+    else
+#endif
     if (type == TRC_FFT_AMP || type == TRC_FFT_B || type == TRC_TRANSFORM) {
       int mul = (VNA_MODE(VNA_MODE_WIDE) ? AUDIO_SAMPLES_COUNT : 1);
       cell_printf(xpos, ypos, format, v, ((index - sweep_points/2)* mul * fft_freq_div /get_tau() / FFT_SIZE) );
@@ -1394,8 +1427,9 @@ draw_cell(int x0, int y0) {
   // Draw rectangular plot (40 system ticks for all screen calls)
   if (trace_type & RECTANGULAR_GRID_MASK) {
     for (x = 0; x < w; x++) {
-      if (rectangular_grid_x(x + x0)) {
-        for (y = 0; y < h*CELLWIDTH; y+=step*CELLWIDTH) cell_buffer[y + x] = c;
+      int g = rectangular_grid_x(x + x0);
+      if (g) {
+        for (y = 0; y < h*CELLWIDTH; y+=g*step*CELLWIDTH) cell_buffer[y + x] = c;
       }
     }
     for (y = 0; y < h; y++) {
@@ -1469,7 +1503,7 @@ draw_cell(int x0, int y0) {
       continue;
     int mk_idx = markers[i].index;
     for (t = 0; t < TRACES_MAX; t++) {
-      if (!trace[t].enabled || (trace[t].type != TRC_TRANSFORM && trace[t].type != TRC_FFT_AMP && trace[t].type != TRC_FFT_B) )
+      if (!trace[t].enabled || (trace[t].type != TRC_TRANSFORM && trace[t].type != TRC_FFT_AMP && trace[t].type != TRC_FFT_B && !IS_PN_TRACE(trace[t].type)) )
         continue;
       index_t *index = trace_index[t];
       int x, y;
@@ -1839,6 +1873,13 @@ static int prev_missing_samples = false;
 static void
 draw_measurements(void)
 {
+#ifdef __PHASE_NOISE__
+  if (stream_mode == STREAM_PN) {
+    pn_draw_panel(area_width + OFFSETX);   // clipped while a menu is open
+    clear_cache();    // big digits were overwritten: the normal panel must redraw all
+    return;
+  }
+#endif
   if (prev_missing_samples != missing_samples) clear_cache();
   prev_missing_samples = missing_samples;
   if (missing_samples)
@@ -1929,6 +1970,13 @@ draw_frequencies(void)
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
   lcd_fill(0, HEIGHT + OFFSETY + 1, LCD_WIDTH, LCD_HEIGHT - HEIGHT - OFFSETY - 1);
   lcd_set_font(FONT_SMALL);
+#ifdef __PHASE_NOISE__
+  if (stream_mode == STREAM_PN) {       // decade labels under the log grid
+    pn_draw_labels();
+    lcd_set_font(FONT_NORMAL);
+    return;
+  }
+#endif
   // Prepare text for frequency string
   if ((props_mode & DOMAIN_MODE) == DOMAIN_FREQ) {
     if (FREQ_IS_CW()) {
@@ -2046,6 +2094,22 @@ static void draw_battery_status(void)
   // Draw battery
   lcd_blitBitmap(BATTERY_ICON_POSX, BATTERY_ICON_POSY, 8, x, string_buf);
 }
+
+#ifdef __PHASE_NOISE__
+/*
+ * Clear the measurement panel for a different panel layout (phase noise mode
+ * switch). Only the visible part: with a menu open the area is narrowed and the
+ * menu must survive. REDRAW_CLRSCR would wipe it while ui.c still thinks it is
+ * shown, leaving the area narrowed behind an invisible menu.
+ */
+void
+clear_measurement_area(void)
+{
+  lcd_set_background(LCD_BG_COLOR);
+  lcd_fill(0, 0, area_width + OFFSETX, OFFSETY);
+  clear_cache();
+}
+#endif
 
 /*
  * Update cells behind menu

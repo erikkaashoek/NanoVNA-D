@@ -314,6 +314,15 @@ void reset_phase_unwrap(void);
 #endif
 #define __STREAM_MODES__
 
+/*
+ * Phase noise mode (CONFIG -> MODE -> PHASE NOISE), see pn.c.  Splits each 192
+ * sample DSP block into PN_SUB phase points with the M4 MAC instructions.
+ */
+#if defined(NANOVNA_F303) && defined(__USE_DSP__) && AUDIO_SAMPLES_COUNT == 192 && !defined(AUDIO_32_BIT)
+#define __PHASE_NOISE__
+#define PN_SUB  4
+#endif
+
 #ifdef __USB_AUDIO__
 /*
  * USB Audio Class 1.0 capture endpoint.
@@ -341,6 +350,9 @@ enum {
   STREAM_BULK,          // DSP stopped, raw blocks over CDC
 #ifdef __USB_AUDIO__
   STREAM_AUDIO,         // DSP stopped, raw samples over USB audio
+#endif
+#ifdef __PHASE_NOISE__
+  STREAM_PN,            // codec at AUDIO_ADC_FREQ, phase noise pipeline instead of DSP
 #endif
   STREAM_MODES_COUNT
 };
@@ -630,6 +642,26 @@ void calculate_vectors(void);
 void fetch_amplitude(phase_t *gamma);
 void fetch_amplitude_ref(phase_t *gamma);
 void generate_DSP_Table(int offset);
+#ifdef __PHASE_NOISE__
+// pn.c
+void  pn_enter(void);
+void  pn_leave(void);
+void  pn_restart(void);
+void  pn_isr(const audio_sample_t *capture);
+bool  pn_process(void);
+float pn_freq(int i);
+float pn_value(int i, bool floor);
+int   pn_first(bool floor);
+int   pn_grid_x(int x);
+void  pn_draw_panel(int right);
+void  clear_measurement_area(void);   // plot.c: panel within the visible area
+void  pn_draw_labels(void);
+bool  pn_floor_valid(void);
+void  pn_store_floor(bool on);
+void  pn_dump(void);
+// dsp.c: one DSP block as PN_SUB sub-blocks, v[k] = {ref_c, ref_s, samp_c, samp_s}
+void  dsp_process_sub(const audio_sample_t *capture, float v[][4]);
+#endif
 #ifdef DMTD
 void fetch_data(phase_t *gamma);
 #endif
@@ -994,6 +1026,10 @@ enum trace_type {
   TRC_TRANSFORM,
   TRC_FFT_AMP,
   TRC_FFT_B,
+#ifdef __PHASE_NOISE__
+  TRC_PN,               // L(f) in dBc/Hz, log-spaced offsets (pn.c)
+  TRC_PN_FLOOR,         // stored residual floor
+#endif
   MAX_TRACE_TYPE
   };
 #define GET_DPHASE  4
