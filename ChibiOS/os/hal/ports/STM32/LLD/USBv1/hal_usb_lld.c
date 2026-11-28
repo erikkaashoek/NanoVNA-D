@@ -322,16 +322,25 @@ OSAL_IRQ_HANDLER(STM32_USB1_LP_HANDLER) {
 
   /* USB bus WAKEUP condition handling.*/
   if ((istr & ISTR_WKUP) != 0U) {
+#if STM32_USB_LOW_POWER_ON_SUSPEND
     uint32_t fnr = STM32_USB->FNR;
     if ((fnr & FNR_RXDP) == 0U) {
       STM32_USB->CNTR &= ~CNTR_FSUSP;
       _usb_wakeup(usbp);
     }
-#if STM32_USB_LOW_POWER_ON_SUSPEND
     else {
       /* Just noise, going back in SUSPEND mode, reference manual 22.4.5, table 169.*/
       STM32_USB->CNTR |= CNTR_LP_MODE;
     }
+#else
+    /* tinyPFA: without LP mode the RXDP noise filter only does harm. If the
+       interrupt is serviced after the host's resume K-state has ended, RXDP
+       samples live traffic, the wakeup is dropped and FSUSP stays set: the
+       peripheral then answers nothing, EP0 included, until a bus reset
+       (replug). Seen as "USB blocked" after a firmware update. A real idle bus
+       simply raises SUSP again 3 ms later.*/
+    STM32_USB->CNTR &= ~CNTR_FSUSP;
+    _usb_wakeup(usbp);
 #endif
   }
 

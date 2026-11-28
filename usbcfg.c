@@ -516,6 +516,11 @@ static void usb_event(USBDriver *usbp, usbevent_t event) {
     sduDisconnectI(&SDU1);
     break;
   case USB_EVENT_WAKEUP:
+    /* SUSPEND reset the CDC queues, which drops the receive transaction, and
+       only SET_CONFIGURATION restarts it: without this the shell stays deaf
+       after a suspend/resume until the host re-enumerates.*/
+    if (usbp->configuration != 0)
+      sduConfigureHookI(&SDU1);
     break;
   case USB_EVENT_STALLED:
     break;
