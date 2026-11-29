@@ -28,6 +28,7 @@
 #include "ch.h"
 #include "hal.h"
 #include "nanovna.h"
+#include "si5351.h"
 
 #ifdef __PHASE_NOISE__
 
@@ -40,6 +41,11 @@
 #define PN_FSTART    (PN_RATE0 / 40.0f / 1000.0f)      // 0.1 Hz: stage 3 at fs/40
 #define PN_SETTLE    (PN_RATE0 / 2)                    // 0.5 s to estimate the beat
 #define PN_NO_FLOOR  INT16_MIN
+// Gain search at start/restart: ADC near -3 dBFS. The floor keeps improving as
+// the ADC runs hotter (measured -132 dBc/Hz at ~-2 dBFS), and the analogue chain
+// starts compressing above ~80 % FS (-1.9 dBFS).
+#define PN_AGC_TARGET   (-3.0f)
+#define PN_AGC_PASSES   4         // 250 ms each; converges in 1-2 normally
 #define PN_TO_RAD    (2.0f * VNA_PI / 4294967296.0f)
 // |vector| of a full scale tone: 32768 * table amplitude 0x7ff0 * 192/2, in dB
 #define PN_FS_DB     220.26f
@@ -69,14 +75,33 @@ static int64_t  fref[PN_STAGES];      // first sample of the frame being filled
 static volatile uint8_t full[PN_STAGES];
 static volatile uint8_t reset_req;
 static float    lvl[2];               // smoothed |vector|^2, ref and sig
+// IF offset: sum of v_k * conj(v_k-1) on the ref channel, scaled down to stay small
+static float    dsum[2];
+static float    prev_rc, prev_rs;
+static volatile uint8_t dreset;
 
 // ---- Thread state ---------------------------------------------------------
 static uint16_t frames[PN_STAGES];    // frames averaged into psd[]
 static uint16_t points;               // sweep_points the bins were laid out for
 static bool     floor_ok;
+// FLOOR CORRECT: show L minus the stored floor, in power. Only where L is at
+// least 3 dB above the floor; closer than that the result is an upper bound
+// (the error grows as 1/(10^(margin/10) - 1)) and the raw value is shown dimmed.
+static bool     correct;
+static uint8_t  floor_gain[2];        // operating point the floor was stored at
+static int16_t  floor_level[2];       // ADC level, 0.1 dB
+static uint8_t  limited[(SWEEP_POINTS_MAX + 7) / 8];   // bins within 3 dB of the floor
 static trace_t  saved_trace[TRACES_MAX];
 static int8_t   saved_current;
 static uint16_t saved_marker;         // index of marker 1, parked at 100 Hz in this mode
+// Start-up before a measurement: gain search (AGC on), then LO centring. Frames
+// are not used meanwhile; the measurement starts when both are done.
+enum { PN_RUN = 0, PN_GAIN, PN_CENTER };
+static uint8_t  startup;
+static uint8_t  passes;
+static systime_t mark_time;
+extern bool     agc_enabled;          // main.c: cleared by a manual "gain"
+extern uint64_t cc_xtal(void);        // si5351.c: corrected xtal, 0.01 Hz units (incl. pll)
 
 static void isr_reset(void)
 {
@@ -117,10 +142,16 @@ void pn_isr(const audio_sample_t *capture)
 {
   float v[PN_SUB][4];
   if (reset_req) { isr_reset(); reset_req = 0; }
+  if (dreset) { dsum[0] = dsum[1] = 0; dreset = 0; }
   dsp_process_sub(capture, v);
   float rc = 0, rs = 0, sc = 0, ss = 0;
   for (int k = 0; k < PN_SUB; k++) {
     rc += v[k][0]; rs += v[k][1]; sc += v[k][2]; ss += v[k][3];
+    // Ref-channel rotation per sub-block: v = (N A/2) e^-j(2 pi delta t + theta),
+    // so angle(v_k conj(v_k-1)) = -2 pi delta / PN_RATE0 (pn_if_offset)
+    dsum[0] += (v[k][0] * prev_rc + v[k][1] * prev_rs) * 1e-20f;
+    dsum[1] += (v[k][1] * prev_rc - v[k][0] * prev_rs) * 1e-20f;
+    prev_rc = v[k][0]; prev_rs = v[k][1];
     // angle of samp * conj(ref)
     float re = v[k][2] * v[k][0] + v[k][3] * v[k][1];
     float im = v[k][3] * v[k][0] - v[k][2] * v[k][1];
@@ -162,13 +193,54 @@ static int stage_of(float f)
   return k;
 }
 
+static float raw_value(int i)
+{
+  uint16_t n = frames[stage_of(pn_freq(i))];
+  if (n == 0 || PN->psd[i] <= 0) return -200.0f;
+  return vna_log10f_x_10(PN->psd[i] / n);
+}
+
+static float level_db(int ch) { return vna_log10f_x_10(lvl[ch] + 1.0f) - PN_FS_DB; }
+
+// L(f) as displayed: corrected for the stored floor when FLOOR CORRECT is on.
+// Also records which bins are floor-limited, for the dimmed drawing.
 float pn_value(int i, bool fl)
 {
   if ((unsigned)i >= sweep_points) return -200.0f;   // e.g. no active marker
   if (fl) return PN->floor[i] * 0.01f;
-  uint16_t n = frames[stage_of(pn_freq(i))];
-  if (n == 0 || PN->psd[i] <= 0) return -200.0f;
-  return vna_log10f_x_10(PN->psd[i] / n);
+  float v = raw_value(i);
+  uint8_t bit = 1u << (i & 7);
+  limited[i >> 3] &= ~bit;
+  if (correct && PN->floor[i] != PN_NO_FLOOR && v > -199.0f) {
+    float r = vna_expf(LN10 * 0.1f * (v - PN->floor[i] * 0.01f));   // L / floor, linear
+    if (r >= 2.0f)                    // >= 3 dB above: subtract the floor
+      return v + vna_log10f_x_10(1.0f - 1.0f / r);
+    limited[i >> 3] |= bit;
+  }
+  return v;
+}
+
+bool pn_limited(int i)
+{
+  return correct && (unsigned)i < sweep_points && (limited[i >> 3] & (1u << (i & 7)));
+}
+
+bool pn_correct_on(void) { return correct; }
+
+void pn_set_correct(bool on)
+{
+  correct = on && floor_ok;
+  request_to_redraw(REDRAW_AREA | REDRAW_PLOT);
+}
+
+// The floor only applies at the operating point it was measured at
+static bool floor_mismatch(void)
+{
+  for (int ch = 0; ch < 2; ch++) {
+    int d = (int)(level_db(ch) * 10.0f) - floor_level[ch];
+    if (floor_gain[ch] != (ch ? r_gain : l_gain) || d > 10 || d < -10) return true;
+  }
+  return false;
 }
 
 static bool has_data(int i, bool fl)
@@ -223,11 +295,87 @@ static void accumulate(int k, const float *t)
   }
 }
 
+// Gain steps (0.5 dB each) that bring a channel to PN_AGC_TARGET; 0 inside +-0.5 dB
+static int agc_step(float level)
+{
+  float d = 2.0f * (PN_AGC_TARGET - (vna_log10f_x_10(level + 1.0f) - PN_FS_DB));
+  int n = (int)(d < 0 ? d - 0.5f : d + 0.5f);
+  return (n >= -1 && n <= 1) ? 0 : n;
+}
+
+static uint8_t clamp_gain(int g) { return g < 0 ? 0 : g > 95 ? 95 : g; }
+
+// delta = input offset from the exact IF bin (Hz), averaged since the last mark().
+// The LO sits above the input, so delta = f_LO - f_in - IF.
+static float pn_if_offset(void)
+{
+  return -vna_atan2f(dsum[1], dsum[0]) * (PN_RATE0 / (2.0f * VNA_PI));
+}
+
+static void mark(void) { mark_time = chVTGetSystemTimeX(); dreset = 1; }
+
+// Begin the start-up sequence: gain search when the AGC is on, then LO centring
+static void begin_startup(void)
+{
+  startup = agc_enabled ? PN_GAIN : PN_CENTER;
+  passes  = agc_enabled ? PN_AGC_PASSES : 2;
+  mark();
+}
+
+static void start_measurement(void)
+{
+  reset_req = 1;
+  for (int i = 0; reset_req && i < 20; i++) chThdSleepMilliseconds(1);
+  clear_results();
+  request_to_redraw(REDRAW_AREA);
+}
+
 bool pn_process(void)
 {
   if (points != sweep_points) {       // new bin layout: a stored floor no longer lines up
     pn_store_floor(false);
     pn_restart();
+  }
+  if (startup) {
+    // Each pass waits 250 ms: the level average (tau 64 ms) settles and the IF
+    // offset sum collects ~1000 sub-blocks. Gain and LO changes step the phase,
+    // so the measurement only starts once both have stopped changing.
+    if (chVTTimeElapsedSinceX(mark_time) < MS2ST(250)) return false;
+    if (startup == PN_GAIN) {
+      int dl = agc_step(lvl[0]), dr = agc_step(lvl[1]);   // lvl[0] = ref = left = l_gain
+      if ((dl || dr) && --passes) {
+        l_gain = clamp_gain(l_gain + dl);
+        r_gain = clamp_gain(r_gain + dr);
+        tlv320aic3204_set_gain(l_gain, r_gain);
+        mark();
+        return false;
+      }
+      startup = PN_CENTER;
+      passes = 2;
+      mark();
+      return false;
+    }
+    // LO centring. An IF offset delta leaks the IF image (and harmonic images)
+    // through the 48 sample sub-block, which is rectangular and nulls them only
+    // at delta = 0: spurs at delta, 2*delta, 3*delta (measured 19/38/57 Hz for
+    // delta = 19.09 Hz). Retune the LO onto the input, as the NORMAL mode PLL does:
+    // raising pll lowers every si5351 output by f*dpll/cc_xtal.
+    float delta = pn_if_offset();
+    float level = vna_log10f_x_10(lvl[0] + 1.0f) - PN_FS_DB;
+    if ((delta > 0.02f || delta < -0.02f) && level > -60.0f && passes) {
+      passes--;
+      float pll = current_props.pll + delta * (float)cc_xtal()
+                / (float)(get_sweep_frequency(ST_START) + IF_OFFSET);
+      if (pll > -30000.0f && pll < 30000.0f) {
+        current_props.pll = pll;
+        si5351_set_frequency(get_sweep_frequency(ST_START), current_props._power);
+        mark();
+        return false;
+      }
+    }
+    startup = PN_RUN;
+    start_measurement();
+    return true;
   }
   for (int k = 0; k < PN_STAGES; k++) {
     if (!full[k]) continue;
@@ -253,16 +401,24 @@ bool pn_process(void)
     fft_forward((float (*)[2])t);
     accumulate(k, t);
     frames[k]++;
-    p_sweep = sweep_points;
+    if (p_sweep != sweep_points) {
+      // First data after a restart. While p_sweep was 0 every redrawn cell was
+      // painted without traces, erasing the stored floor. The floor's index does
+      // not change, so plot_into_index() marks none of its cells again: repaint
+      // the whole area or the floor stays broken wherever the live trace does
+      // not happen to pass.
+      p_sweep = sweep_points;
+      request_to_redraw(REDRAW_AREA);
+    }
     return true;
   }
   return false;
 }
 
+// Start or restart: with the AGC on, first set the gains (pn_process), then measure
 void pn_restart(void)
 {
-  reset_req = 1;
-  for (int i = 0; reset_req && i < 20; i++) chThdSleepMilliseconds(1);
+  begin_startup();
   clear_results();
   request_to_redraw(REDRAW_AREA);
 }
@@ -274,10 +430,15 @@ void pn_store_floor(bool on)
   floor_ok = false;
   for (int i = 0; i < sweep_points; i++) {
     int16_t v = PN_NO_FLOOR;
-    if (on && has_data(i, false)) { v = pn_value(i, false) * 100.0f; floor_ok = true; }
+    if (on && has_data(i, false)) { v = raw_value(i) * 100.0f; floor_ok = true; }   // never the corrected value
     PN->floor[i] = v;
   }
+  floor_gain[0] = l_gain;  floor_level[0] = (int16_t)(level_db(0) * 10.0f);
+  floor_gain[1] = r_gain;  floor_level[1] = (int16_t)(level_db(1) * 10.0f);
+  if (!floor_ok) correct = false;
   trace[1].enabled = floor_ok;
+  trace[1].scale  = trace[0].scale;       // drawn on the live trace's axis
+  trace[1].refpos = trace[0].refpos;
   request_to_redraw(REDRAW_AREA | REDRAW_PLOT);
 }
 
@@ -297,11 +458,14 @@ void pn_enter(void)
   for (int k = 0; k < PN_STAGES; k++) full[k] = 0;
   reset_req = 1;
   clear_results();
+  begin_startup();                    // runs once the ISR is in this mode
   memcpy(saved_trace, trace, sizeof(saved_trace));
   saved_current = current_trace;
   for (int t = 0; t < TRACES_MAX; t++) trace[t].enabled = false;
-  // -60..-140 dBc/Hz: the residual floor (about -125) clear of the bottom edge
-  const trace_t pn_trace = {true, TRC_PN, false, 10.0f, -100.0f, 0, 0};
+  // 20 dB/div around -100: -20..-180 dBc/Hz, from a TCXO close in down to the
+  // floor. SCALE / REF POS then apply to this trace and the stored floor together
+  // (set_trace_scale / set_trace_refpos in main.c).
+  const trace_t pn_trace = {true, TRC_PN, false, 20.0f, -100.0f, 0, 0};
   trace[0] = pn_trace;
   trace[1] = pn_trace;
   trace[1].type = TRC_PN_FLOOR;
@@ -311,6 +475,7 @@ void pn_enter(void)
   saved_marker = markers[0].index;
   markers[0].index = (sweep_points - 1) * 3 / PN_DECADES;
   floor_ok = false;
+  correct = false;
   for (int i = 0; i < SWEEP_POINTS_MAX; i++) PN->floor[i] = PN_NO_FLOOR;
   redraw_layout();
 }
@@ -361,18 +526,22 @@ static int big(int x, int y, const char *s)
   return x;
 }
 
-// Integrated L(f) between fa and fb over bins with data: returns rms phase (rad)
-static float integrate(float fa, float fb, bool *complete)
+// Integrated L(f) between fa and fb over bins with data: returns rms phase (rad).
+// Uses the displayed (floor-corrected) values; *bound is set when floor-limited
+// bins entered with their raw value, which makes the result an upper bound.
+static float integrate(float fa, float fb, bool *complete, bool *bound)
 {
   const float h  = vna_expf(LN10 * 0.5f * PN_DECADES / (sweep_points - 1));
   const float bw = h - 1.0f / h;      // bin width / bin centre
   float s = 0;
   *complete = true;
+  *bound = false;
   for (int i = 0; i < sweep_points; i++) {
     float f = pn_freq(i);
     if (f < fa * 0.999f || f > fb * 1.001f) continue;
     if (!has_data(i, false)) { *complete = false; continue; }
-    s += PN->psd[i] / frames[stage_of(f)] * f * bw;
+    s += vna_expf(LN10 * 0.1f * pn_value(i, false)) * f * bw;
+    if (pn_limited(i)) *bound = true;
   }
   return vna_sqrtf(2.0f * s);         // S_phi = 2 L
 }
@@ -405,11 +574,11 @@ void pn_draw_panel(int right)
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
   lcd_set_right_border(right);
 
-  float la = vna_log10f_x_10(lvl[0] + 1.0f) - PN_FS_DB;
-  float lb = vna_log10f_x_10(lvl[1] + 1.0f) - PN_FS_DB;
+  float la = level_db(0);
+  float lb = level_db(1);
   float fbeat = (float)beat * (PN_RATE0 / 4294967296.0f);
-  plot_printf(buf, sizeof buf, "PN B-A %q" S_Hz "  A%.1f B%.1fdBFS  G%d/%d  beat%+.2F" S_Hz,
-              get_sweep_frequency(ST_START), la, lb, l_gain, r_gain, fbeat);
+  plot_printf(buf, sizeof buf, "PN%s B-A %q" S_Hz "  A%.1f B%.1fdBFS  G%d/%d  beat%+.2F" S_Hz,
+              correct ? " CORR" : "", get_sweep_frequency(ST_START), la, lb, l_gain, r_gain, fbeat);
   text(x0, 0, LCD_WIDTH, buf);
 
   // Active marker readout and local slope
@@ -426,7 +595,9 @@ void pn_draw_panel(int right)
   int k = (sweep_points - 1) / (PN_DECADES * 8);
   if (k < 1) k = 1;
   buf[0] = 0;
-  if (ok && i - k >= 0 && i + k < sweep_points && has_data(i - k, false)) {
+  if (ok && pn_limited(i))
+    plot_printf(buf, sizeof buf, "upper bound: <3 dB above floor");
+  else if (ok && i - k >= 0 && i + k < sweep_points && has_data(i - k, false)) {
     int slope = (int)((pn_value(i + k, false) - pn_value(i - k, false)) * (sweep_points - 1) / (2 * k * PN_DECADES));
     int n = (-slope + 5) / 10;
     if (n < 0) n = 0; else if (n > 4) n = 4;
@@ -440,10 +611,11 @@ void pn_draw_panel(int right)
     fa = pn_freq(markers[0].index); fb = pn_freq(markers[1].index);
     if (fa > fb) { float tmp = fa; fa = fb; fb = tmp; }
   }
-  bool complete;
-  float phi = integrate(fa, fb, &complete);
+  bool complete, bound;
+  float phi = integrate(fa, fb, &complete, &bound);
   float jit = phi / (2.0f * VNA_PI * (float)get_sweep_frequency(ST_START)) * 1e12f;
-  plot_printf(buf, sizeof buf, "JITTER %.1F-%.1F" S_Hz "%s", fa, fb, complete ? "" : " (part)");
+  plot_printf(buf, sizeof buf, "JITTER %.1F-%.1F" S_Hz "%s", fa, fb,
+              !complete ? " (part)" : bound ? " (max)" : "");
   text(xm, 14, LCD_WIDTH, buf);
   plot_printf(buf, sizeof buf, jit < 10.0f ? "%5.3f" : "%5.1f", jit);
   x = big(xm, 26, buf);
@@ -467,17 +639,19 @@ void pn_draw_panel(int right)
     plot_printf(buf, sizeof buf, "%u", frames[s]);
     text(xb + 31, 70, xs + (LCD_WIDTH - x0) / PN_STAGES - 4, buf);
   }
-  text(x0, 84, xm, settle ? "settling: estimating beat" :
-                   (la < -60.0f || lb < -60.0f) ? "low input level" : "");
+  text(x0, 84, xm, startup == PN_GAIN ? "setting gain" : startup == PN_CENTER ? "centring LO" :
+                   settle ? "settling: estimating beat" :
+                   (la < -60.0f || lb < -60.0f) ? "low input level" :
+                   (correct && floor_mismatch()) ? "floor stored at other gain/level" : "");
   lcd_reset_right_border();
 }
 
 // Shell "pn": frames per decade, beat, levels, then "offset L(f)" per bin
 void pn_dump(void)
 {
-  shell_printf("# frames %u %u %u %u beat %f levels %f %f\r\n",
-               frames[0], frames[1], frames[2], frames[3],
-               (float)beat * (PN_RATE0 / 4294967296.0f),
+  shell_printf("# correct %d frames %u %u %u %u beat %f if_offset %f levels %f %f\r\n",
+               correct, frames[0], frames[1], frames[2], frames[3],
+               (float)beat * (PN_RATE0 / 4294967296.0f), pn_if_offset(),
                vna_log10f_x_10(lvl[0] + 1.0f) - PN_FS_DB, vna_log10f_x_10(lvl[1] + 1.0f) - PN_FS_DB);
   for (int i = 0; i < sweep_points; i++)
     if (has_data(i, false))

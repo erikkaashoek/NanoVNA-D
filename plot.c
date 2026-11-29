@@ -489,8 +489,13 @@ static phase_t transform_a(int i, const phase_t *v) {
 static phase_t pn_live(int i, const phase_t *v)  { (void)v; return pn_value(i, false); }
 static phase_t pn_floor(int i, const phase_t *v) { (void)v; return pn_value(i, true); }
 #define IS_PN_TRACE(type) ((type) == TRC_PN || (type) == TRC_PN_FLOOR)
+// FLOOR CORRECT: live L(f) segments within 3 dB of the stored floor are dimmed
+#define PN_DIM(t)         ((t) < TRACES_MAX && trace[t].type == TRC_PN && pn_correct_on())
+#define PN_LIMITED(i)     pn_limited(i)
 #else
 #define IS_PN_TRACE(type) false
+#define PN_DIM(t)         false
+#define PN_LIMITED(i)     false
 #endif
 
 //**************************************************************************************
@@ -757,8 +762,9 @@ trace_print_value_string(int xpos, int ypos, int t, int index, int index_ref)
 //    if (index_ref >= 0 && v != INFINITY) v-=c(index, array[index_ref]); // Calculate delta value
     int fft_freq_div = ((VNA_MODE(VNA_MODE_WIDE))?1:2);
 #ifdef __PHASE_NOISE__
-    if (IS_PN_TRACE(type))
-      cell_printf(xpos, ypos, format, v, pn_freq(index));
+    if (IS_PN_TRACE(type))            // "<": floor-limited, an upper bound
+      cell_printf(xpos, ypos, (type == TRC_PN && PN_LIMITED(index)) ? "<%.1fdBc/Hz %.3FHz" : format,
+                  v, pn_freq(index));
     else
 #endif
     if (type == TRC_FFT_AMP || type == TRC_FFT_B || type == TRC_TRANSFORM) {
@@ -1474,12 +1480,14 @@ draw_cell(int x0, int y0) {
       i1 = p_sweep - 1;
     }
     // Line mode
+    const bool dim = PN_DIM(t);
+    const pixel_t cdim = GET_PALTETTE_COLOR(LCD_BW_TEXT_COLOR);
     for (i = i0; i < i1; i++) {
       int x1 = index[i].x - x0;
       int y1 = index[i].y - y0;
       int x2 = index[i + 1].x - x0;
       int y2 = index[i + 1].y - y0;
-      cell_drawline(x1, y1, x2, y2, c);
+      cell_drawline(x1, y1, x2, y2, (dim && (PN_LIMITED(i) || PN_LIMITED(i + 1))) ? cdim : c);
     }
   }
   }

@@ -723,10 +723,11 @@ VNA_SHELL_FUNCTION(cmd_pn)
     return;
   }
   if (argc == 0) { pn_dump(); return; }
-  int i = get_str_index(argv[0], "restart|floor");
+  int i = get_str_index(argv[0], "restart|floor|correct");
   if (i == 0) pn_restart();
   else if (i == 1) pn_store_floor(argc == 1);   // "pn floor off" clears it
-  else shell_printf("usage: pn [restart|floor [off]]" VNA_SHELL_NEWLINE_STR);
+  else if (i == 2) pn_set_correct(argc == 1);   // subtract the stored floor; "off" stops
+  else shell_printf("usage: pn [restart|floor [off]|correct [off]]" VNA_SHELL_NEWLINE_STR);
 }
 #endif
 #endif
@@ -2466,6 +2467,9 @@ VNA_SHELL_FUNCTION(cmd_gain)
   };
   if (get_str_index(argv[0], "auto") == 0) {
     agc_enabled = true;                 // hand the gain back to the AGC
+#ifdef __PHASE_NOISE__
+    if (stream_mode == STREAM_PN) pn_restart();   // PN sets its gains at (re)start
+#endif
     return;
   }
   agc_enabled = false;                  // a deliberate gain must not be undone
@@ -2970,10 +2974,22 @@ void set_active_trace(int t) {
   request_to_redraw(REDRAW_MARKER | REDRAW_GRID_VALUE);
 }
 
+#ifdef __PHASE_NOISE__
+// The live L(f) and its stored floor show the same quantity on one axis:
+// a scale or reference set on either applies to both, or the floor would be
+// drawn at the wrong height.
+#define IS_PN_TYPE(type) ((type) == TRC_PN || (type) == TRC_PN_FLOOR)
+#endif
+
 void set_trace_scale(int t, float scale)
 {
   if (trace[t].scale != scale) {
     trace[t].scale = scale;
+#ifdef __PHASE_NOISE__
+    if (IS_PN_TYPE(trace[t].type))
+      for (int i = 0; i < TRACES_MAX; i++)
+        if (IS_PN_TYPE(trace[i].type)) trace[i].scale = scale;
+#endif
     request_to_redraw(REDRAW_MARKER | REDRAW_GRID_VALUE | REDRAW_PLOT);
   }
 }
@@ -2982,6 +2998,11 @@ void set_trace_refpos(int t, float refpos)
 {
   if (trace[t].refpos != refpos) {
     trace[t].refpos = refpos;
+#ifdef __PHASE_NOISE__
+    if (IS_PN_TYPE(trace[t].type))
+      for (int i = 0; i < TRACES_MAX; i++)
+        if (IS_PN_TYPE(trace[i].type)) trace[i].refpos = refpos;
+#endif
     request_to_redraw(REDRAW_REFERENCE | REDRAW_GRID_VALUE | REDRAW_PLOT);
   }
 }
@@ -3554,6 +3575,15 @@ VNA_SHELL_FUNCTION(cmd_threads)
              tp->name == NULL ? "" : tp->name);
     tp = chRegNextThread(tp);
   } while (tp != NULL);
+  // Main (exception) stack: every ISR runs here, nested ones included. crt0
+  // fills it with 0x55 at boot (CRT0_INIT_STACKS), so the untouched bottom
+  // gives the high-water mark.
+  extern uint32_t __main_stack_base__[], __main_stack_end__[];
+  uint32_t *p = __main_stack_base__;
+  while (p < __main_stack_end__ && *p == 0x55555555U) p++;
+  shell_printf("main stack: %u of %u bytes used" VNA_SHELL_NEWLINE_STR,
+               (uint32_t)((uint8_t *)__main_stack_end__ - (uint8_t *)p),
+               (uint32_t)((uint8_t *)__main_stack_end__ - (uint8_t *)__main_stack_base__));
 }
 #endif
 

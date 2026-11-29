@@ -658,6 +658,9 @@ void  clear_measurement_area(void);   // plot.c: panel within the visible area
 void  pn_draw_labels(void);
 bool  pn_floor_valid(void);
 void  pn_store_floor(bool on);
+bool  pn_correct_on(void);
+void  pn_set_correct(bool on);
+bool  pn_limited(int i);              // bin within 3 dB of the stored floor (FLOOR CORRECT on)
 void  pn_dump(void);
 // dsp.c: one DSP block as PN_SUB sub-blocks, v[k] = {ref_c, ref_s, samp_c, samp_s}
 void  dsp_process_sub(const audio_sample_t *capture, float v[][4]);

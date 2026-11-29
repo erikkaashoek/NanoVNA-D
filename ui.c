@@ -2427,16 +2427,18 @@ static UI_FUNCTION_ADV_CALLBACK(menu_stream_mode_acb)
 }
 
 #ifdef __PHASE_NOISE__
-// 0: restart averaging, 1: store/clear the residual floor (pn.c)
+// 0: restart averaging, 1: store/clear the residual floor, 2: subtract it (pn.c)
 static UI_FUNCTION_ADV_CALLBACK(menu_pn_acb)
 {
   if (b) {
     if (data == 1) b->icon = pn_floor_valid() ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
+    if (data == 2) b->icon = pn_correct_on() ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
     return;
   }
   if (stream_mode != STREAM_PN) return;
   if (data == 0) pn_restart();
-  else pn_store_floor(!pn_floor_valid());
+  else if (data == 1) pn_store_floor(!pn_floor_valid());
+  else pn_set_correct(!pn_correct_on());    // needs a stored floor
 }
 #endif
 
@@ -2450,6 +2452,7 @@ const menuitem_t menu_mode[] = {
   { MT_ADV_CALLBACK, STREAM_PN,     "PHASE\nNOISE", menu_stream_mode_acb },
   { MT_ADV_CALLBACK, 0,             "PN\nRESTART",  menu_pn_acb },
   { MT_ADV_CALLBACK, 1,             "PN STORE\nFLOOR", menu_pn_acb },
+  { MT_ADV_CALLBACK, 2,             "PN FLOOR\nCORRECT", menu_pn_acb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -2522,9 +2525,6 @@ const menuitem_t menu_config[] = {
   { MT_CALLBACK,  MENU_CONFIG_TOUCH_CAL, "TOUCH CAL",     menu_config_cb },
   { MT_CALLBACK, MENU_CONFIG_TOUCH_TEST, "TOUCH TEST",    menu_config_cb },
   { MT_SUBMENU,                       0, "EXPERT\nSETTINGS", menu_device },
-#ifdef __STREAM_MODES__
-  { MT_SUBMENU,                       0, "MODE",          menu_mode },
-#endif
   { MT_CALLBACK,                      0, "SAVE CONFIG",   menu_config_save_cb },
 #ifdef __USE_SERIAL_CONSOLE__
   { MT_SUBMENU,                       0, "CONNECTION",    menu_connection },
@@ -2540,6 +2540,9 @@ const menuitem_t menu_config[] = {
 };
 
 const menuitem_t menu_top[] = {
+#ifdef __STREAM_MODES__
+  { MT_SUBMENU, 0, "MODE",      menu_mode },      // NORMAL / BULK / AUDIO / PHASE NOISE
+#endif
   { MT_SUBMENU, 0, "MEASURE",   menu_measure },
   { MT_SUBMENU, 0, "DISPLAY",   menu_display },
   { MT_SUBMENU, 0, "OUTPUT",   menu_output },
