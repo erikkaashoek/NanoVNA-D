@@ -1,0 +1,45 @@
+(:title Remote control:)
+
+The serial over USB can be used to change certain settings or request information.
+Many of the commands will give some usage info when entered without parameters
+
+*'''data''' Don't use this command
+*'''frequencies''' Don't use this command
+*'''freq <frequency>''' sets the input frequency, must be within 1 Hz of the actual input frequencies. Can be between 1 MHz and 100 MHz
+*'''sweep''' Don't use this command
+*'''tau <time>''' sets the tau in seconds
+*'''log''' sets what to log to which destination
+*'''null''' nulls the measured phase
+*'''decimation <factor>''' sets the decimation factor
+*'''offset''' Don't use this command
+*'''bandwidth''' Don't use this command 
+*'''time''' sets the time, used for creating files on the SD card
+*'''sd_list''' lists the files on the sd card
+*'''sd_read''' reads a files from the sd card
+*'''sd_delete''' deletes a file on the sd card
+*'''saveconfig''' saves the current configuration
+*'''clearconfig''' resets the current configuration to factory defaults. Restart the tinyPFA afterwards
+*'''touchcal''' starts the touch calibration
+*'''touchtest''' starts the touch test
+*'''pause''' pauses the measurements
+*'''resume''' resumes the measurements
+*'''msg <milliseconds> <text>''' displays <text> on the tinyPFA screen during <milliseconds>
+*'''save''' Don't use this command
+*'''recall''' Don't use this command
+*'''marker''' Don't use this command
+*'''capture''' captures the screen in binary format
+*'''refresh''' requests a screen refresh
+*'''touch''' Don't use this command
+*'''release''' Don't use this command
+*'''vbat''' reads the vbat in millivolts
+*'''tcxo''' sets or gets the tcxo frequency, default is 26MHz
+*'''reset''' restarts the tinyPFA
+*'''config''' used to set various switches
+*'''usart_cfg''' sets or reads the baudrate of the internal serial port
+*'''usart''' Don't use this command
+*'''vbat_offset''' sets or reads the vbat in millivolts
+*'''help''' lists the available commands
+*'''info''' provides some info about the device
+*'''version''' shows some version info
+*'''color''' sets or reads the color palette entries
+*'''threads''' shows some info about the threads
