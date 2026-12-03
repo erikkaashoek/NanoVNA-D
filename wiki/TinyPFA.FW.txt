@@ -1,5 +1,15 @@
 (:title Updating the software:)
 
+The software images are at http://dfu.tinydevices.org/tinyPFA/DFU/ . The file name carries the version, for example tinyPFA_v1.2.00-228-g48edfa2.bin. Older versions are in the "old" folder.
+
+'''DFU mode without the jog button'''
+
+From version v1.2.00-228-g48edfa2 on, the tinyPFA can switch itself to DFU mode: select CONFIG/DFU, or send '''dfu''' over the USB serial port. The screen goes dark and the PC sees the DFU device. Then continue with dfu-util or STM32CubeProgrammer as described below. An older version needs the jog button one last time.
+
+With dfu-util the complete update, without touching the tinyPFA, is:
+
+  dfu                                (over the USB serial port)
+  dfu-util -a 0 -s 0x08000000:leave -D tinyPFA_v1.2.00-228-g48edfa2.bin
 
 '''Linux'''
 

@@ -1,0 +1,21 @@
+(:title Streaming Modes:)
+
+Besides the normal phase and frequency measurement and the [[PhaseNoise|phase noise mode]], the MODE menu has two modes that send the raw samples of both inputs to a PC for analysis there. Both need [[FW|firmware]] v1.2.00-228-g48edfa2 or newer. In both modes the measurement on the screen stops. The mode is not saved: the tinyPFA always starts in the normal mode.
+
+Each input is mixed down to an intermediate frequency (IF) and sampled by a stereo ADC: input A on one channel, input B on the other. The samples therefore carry each input as a tone at the IF, offset by the frequency error of that input.
+
+'''BULK STREAM'''
+
+* MODE/BULK STREAM, or '''mode bulk''' over USB.
+* The ADC samples at 192 kHz with a 24 kHz IF. The samples are sent over the USB serial port in blocks of 192 sample pairs, 1000 blocks per second.
+* Every block starts with an 8 byte header of four 16 bit little endian words: magic 0xA55A, a sequence number that counts sent blocks, a count of blocks dropped because the USB link fell behind, and the number of 16 bit samples that follow (384, A and B interleaved, A first).
+* Blocks are contiguous in time only when the sequence number goes up by one and the drop count is unchanged.
+* A program reading the stream must keep reading, and must send '''mode normal''' before closing the port. If it stops reading in the middle of the stream the tinyPFA can stop responding over USB until it is switched off and on.
+
+'''USB AUDIO'''
+
+* MODE/USB AUDIO, or '''mode audio''' over USB.
+* The tinyPFA appears on the PC as a stereo 48 kHz, 16 bit line input called "tinyPFA Line In", so any audio or SDR program can record or display it.
+* The ADC runs at 48 kHz in this mode and the IF is set to 6 kHz automatically; the previous IF comes back when leaving the mode.
+* The level is stable because the tinyPFA declares itself as a line input, not as a microphone, so Windows applies no automatic gain or noise suppression.
+* The audio path is flat within 0.3 dB up to 8 kHz.

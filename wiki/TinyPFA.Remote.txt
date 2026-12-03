@@ -19,14 +19,19 @@ Many of the commands will give some usage info when entered without parameters
 *'''sd_delete''' deletes a file on the sd card
 *'''saveconfig''' saves the current configuration
 *'''clearconfig''' resets the current configuration to factory defaults. Restart the tinyPFA afterwards
+*'''port''' Don't use this command
 *'''touchcal''' starts the touch calibration
 *'''touchtest''' starts the touch test
 *'''pause''' pauses the measurements
 *'''resume''' resumes the measurements
+*'''mode normal|bulk|audio|pn''' selects the mode, see [[TinyPFA.Streaming|Streaming Modes]] and [[TinyPFA.PhaseNoise|Phase Noise Mode]]
+*'''pn''' lists the phase noise measurement, one line per point with the offset in Hz and L(f) in dBc/Hz. '''pn restart''', '''pn floor [off]''' and '''pn correct [off]''' restart the measurement, store or clear the floor and switch the floor correction on or off
+*'''gain <A> [<B>]''' sets the input gains (0-95, in 0.5 dB steps) and switches the automatic gain off. '''gain auto''' switches it on again, '''gain''' shows the current gains
+*'''dfu''' restarts the tinyPFA in DFU mode for a [[FW|software update]]
 *'''msg <milliseconds> <text>''' displays <text> on the tinyPFA screen during <milliseconds>
 *'''save''' Don't use this command
 *'''recall''' Don't use this command
-*'''marker''' Don't use this command
+*'''marker''' Don't use this command, except '''marker 2 on''' in the phase noise mode to set the jitter band between markers 1 and 2
 *'''capture''' captures the screen in binary format
 *'''refresh''' requests a screen refresh
 *'''touch''' Don't use this command
@@ -42,4 +47,5 @@ Many of the commands will give some usage info when entered without parameters
 *'''info''' provides some info about the device
 *'''version''' shows some version info
 *'''color''' sets or reads the color palette entries
-*'''threads''' shows some info about the threads
+*'''i2c''' Don't use this command
+*'''threads''' shows some info about the threads and the free stack space

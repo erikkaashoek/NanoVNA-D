@@ -1,13 +1,14 @@
 (:title FFT Mode:)
 
-In the menu DISPLAY/FFT you can select:
+In the menu DISPLAY/FFT (also available as MEASURE/FFT) you can select:
 *'''FFT OFF''': The tinyPFA is optimized for phase and frequency measurement and sending or recording phase data for evaluation by other programs such as TimeLab.
 *'''FFT PHASE''': Disables all but one trace showing the FFT of the B-A phase. Settings are optimized for a wide frequency span in the FFT. Span can be reduced by increasing Tau to max 5 ms
 *'''FFT A''': Disables all but one trace showing the FFT of the port A signal. Span is +/- 390Hz allowing a quick check on the presence of spurs. Span can be reduced by increasing Tau to max 5 ms 
 *'''FFT B''': Same as above but for the B input.
-*'''WIDE''': Only applicable to the FFT A or B mode. Will increase the FFT span to +/- 37.5 kHz. Useful when there is a possible large frequency error.
+*'''WIDE FFT''': Only applicable to the FFT A or B mode. Will increase the FFT span to +/- 37.5 kHz. Useful when there is a possible large frequency error. With WIDE FFT on, moving the jog button left or right shifts the set frequency in steps of 24 kHz.
 *'''AVERAGE''': Enables a running average to smooth noise.
 *'''MAX AVER''': Sets the maximum count of running averaging to be used
+*'''PEAK->CENTER''': In FFT A or FFT B mode, sets the frequency to the strongest signal in the spectrum, so that signal moves to the centre. Useful to find the exact frequency of an input before measuring.
 
 With FFT mode active, USB or SD card logging should not be used as there will be gaps in the data.
 

@@ -1,29 +1,47 @@
 (:title Menu Tree:)
 
+Attach:tinyPFA_mode_menu.png
+
+* '''MODE''' selects what the tinyPFA does. The mode is not saved: the tinyPFA always starts in NORMAL.
+** '''NORMAL''' phase and frequency measurement, as described on the rest of this page.
+** '''BULK STREAM''' sends the raw samples of both inputs over the USB serial port, see [[TinyPFA.Streaming|Streaming Modes]].
+** '''USB AUDIO''' presents the raw samples to the PC as a 48 kHz stereo audio input, see [[TinyPFA.Streaming|Streaming Modes]].
+** '''PHASE NOISE''' shows the phase noise L(f) of B-A from 0.1 Hz to 1 kHz, see [[TinyPFA.PhaseNoise|Phase Noise Mode]].
+** '''PN RESTART''' restarts the phase noise measurement: sets the gain, centres the local oscillator and clears the averages.
+** '''PN STORE FLOOR''' stores the current phase noise curve as the noise floor (cyan trace). Select again to clear it.
+** '''PN FLOOR CORRECT''' subtracts the stored floor from the phase noise measurement.
 * '''MEASURE'''
 ** '''FREQ''' set the expected input frequency
 ** '''TAU''' sets the measurement interval
-** '''DECIMATION''' sets the decimation factor used to reach the selected Tau. A lower value suppresses the phase noise close to Tau. Set to 10 to have comparable phase bandwidth at equal starting Tau as PhaseStation.
+** '''DECIMATION''' sets the decimation factor used to reach the selected Tau: 1, 2, 5 (default), 10, 20, 50 or 100. A lower value suppresses the phase noise close to Tau. Set to 10 to have comparable phase bandwidth at equal starting Tau as PhaseStation.
+** '''FFT''' the same menu as DISPLAY/FFT, see below
 ** '''NULL PHASE''' sets the measured phase to null
 ** '''NULL A FREQ''' calibrates the internal reference using the frequency measured at port A. This only needs to be done once and the calibration data will be stored in NVM. Useful when measuring frequencies using only port A. The accuracy of the internal reference is about 0.01 Hz.
 ** '''SETTINGS'''
 *** '''PLL''' enables the PLL that keeps the internal measurement frequency equal to the port 1 input frequency. For best measurements, do not disable
 *** '''SIDE CHANNEL''' enables a side channel 8 kHz above the target frequency to measure and correct for temperature induced phase errors.
+*** '''IF''' selects the intermediate frequency the inputs are converted to: 4, 8, 12, 16, 24 (default), 32, 40, 48, 64 or 96 kHz. Stored in the configuration. Leave at 24 kHz unless there is a reason to change it.
 *** '''CORRECT PULLING''' experimental algorithm to correct leakage between the two inputs.
 *** '''MORE''' internal settings, do not change.
 * '''DISPLAY''' 
 ** '''[[TinyPFA.FFT|FFT]]'''
 *** '''FFT OFF''' disables the FFT
 *** '''FFT PHASE''' enables the FFT on the phase measurement to see any phase modulation components.
-*** '''FFT AMP''' enables the FFT on the channel A amplitude measurement to see any amplitude modulation components.
+*** '''FFT A''' shows the spectrum of input A, +/- 390 Hz around the set frequency, to see any modulation components and spurs.
+*** '''FFT B''' the same for input B.
+*** '''WIDE FFT''' widens the FFT A or FFT B spectrum to +/- 37.5 kHz.
 *** '''AVERAGE''' enables averaging over multiple traces
 *** '''MAX AVER''' set the amount of traces to average over
+*** '''PEAK->CENTER''' moves the set frequency to the strongest signal in the FFT A or FFT B spectrum
 ** '''SCROLL TRACE''' enables scrolling traces when the maximum amount of points in the trace is reached. New measurements are added to the right.
 ** '''TRACE'''
 *** '''TRACE x''' select trace x for manipulation or activate/deactivate the trace
 ** '''FORMAT''' select one of the possible data display formats for the current trace, 'A'=input 1, 'B' = input 2, 'D' = difference between the inputs, 'S' = side channel
+*** '''D PHASE''', '''A FREQ''', '''D FREQ''' the phase difference, the frequency error of input A against the internal reference, and the frequency difference
 *** '''SAMPLE''' will show the raw waveform as it enters the  ADC, must be deselected for other data to show. Disabling may require restart
+*** '''PNA''' experimental
 *** '''RESIDUE''' is the linear residue of the phase difference between the two inputs.
+*** '''S PHASE''', '''SA LOGMAG''', '''SB LOGMAG''' the phase and the levels of the side channel
 ** '''SCALE'''
 *** '''AUTO SCALE''' set the scale and reference position such that all measurements will just fit in vertical direction.
 *** '''SCALE/DIV''' sets the per division, not used when AUTO SCALE is enabled
@@ -35,20 +53,31 @@
 ** '''LOG''' selects one of '''PHASE''', '''UNWRAPPED PHASE''' or '''FREQUENCY'''. Use UNWRAPPED PHASE or FREQUENCY to avoid scaling in timelab. Use PHASE (range -0.5..+0.5) for high speed logging over USB
 ** '''USB LOG''' send each differential phase measurement over serial over USB for applications like Timelab. Phase is always in 
 ** '''PREFIX''' Allows changing the default USB logging channel prefix for identifying a tinyPFA
-** '''DISK LOG''' writes each differential phase measurement to the SD card. Asks for a file name when '''AUTO NAME''' is not enabled. Files will be overwritten when using the same name. Only insert/remove an SD card when powered down
+** '''DISK LOG''' writes each differential phase measurement to the SD card. Needs a Tau of 0.1 s or longer. Asks for a file name when '''AUTO NAME''' is not enabled. Files will be overwritten when using the same name. Only insert/remove an SD card when powered down
 ** '''AUTO NAME''' enables automatic file names based on date/time
 ** '''SAVE SCREENSHOT''' save a screen image without the menu being displayed. Asks for a file name when '''AUTO NAME''' is not enabled.
-** '''LOAD BITMAP''' displays a previously saved screenshot, continues after pressing jog button
-** '''SEND DISK LOG''' send a disk log over USB
+** '''LOAD BMP''' displays a previously saved screenshot, continues after pressing jog button
+** '''SEND CSV''' send a disk log over USB
 ** '''LOG SIDE''' log the phase correction when the side channel is enabled.
 * '''CONFIG'''
 ** '''TOUCH CAL''' calibrate touch
 ** '''TOUCH TEST'''
 ** '''EXPERT SETTINGS'''
+*** '''THRESHOLD''' the frequency above which the synthesizer uses harmonics, do not change
+*** '''TCXO''' the frequency of the internal TCXO, default 26 MHz
+*** '''VBAT OFFSET''' correction of the battery voltage reading
+*** '''FLIP DISPLAY''' turns the display upside down
 *** '''SET DATE'''
 *** '''SET TIME'''
+*** '''MORE'''
+**** '''MODE''' the synthesizer chip on the board, Si5351 or MS5351
+**** '''SEPARATOR''' the decimal separator, dot or comma
+**** '''DUMP FIRMWARE''' saves the firmware to the SD card
+**** '''LOAD COMMAND SCRIPT''' runs a file of remote control commands from the SD card
+**** '''CLEAR CONFIG''' resets all settings to the factory defaults
 ** '''SAVE CONFIG''' not fully operational
-** '''CONNECTION''' to be used to select between USB and serial connection
+** '''CONNECTION''' to be used to select between USB and serial connection, and the speed of the serial connection
 ** '''VERSION''' show SW version info
 ** '''BRIGHTNESS''' set display brightness using jog button left/right. Press jog button when finished
+** '''DFU''' restarts the tinyPFA in DFU mode for a [[FW|software update]], without pressing the jog button at power on
 * '''PAUSE DISPLAY''' pauses measurements.
