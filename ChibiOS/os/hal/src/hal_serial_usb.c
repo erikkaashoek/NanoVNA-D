@@ -397,8 +397,11 @@ void sduDataTransmitted(USBDriver *usbp, usbep_t ep) {
   /* Signaling that space is available in the output queue.*/
   chnAddFlagsI(sdup, CHN_OUTPUT_EMPTY);
 
-  /* Freeing the buffer just transmitted, if it was not a zero size packet.*/
-  if (usbp->epc[ep]->in_state->txsize > 0U) {
+  /* Freeing the buffer just transmitted, if it was not a zero size packet.
+     tinyPFA: and only if the queue still holds it. A suspend resets the queue
+     while a packet may still be on the endpoint; releasing it afterwards
+     wrapped the buffer counter and resent stale buffers.*/
+  if (usbp->epc[ep]->in_state->txsize > 0U && !bqIsEmptyI(&sdup->obqueue)) {
     obqReleaseEmptyBufferI(&sdup->obqueue);
   }
 

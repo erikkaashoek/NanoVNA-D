@@ -648,8 +648,11 @@ void _usb_suspend(USBDriver *usbp) {
  * @notapi
  */
 void _usb_wakeup(USBDriver *usbp) {
-  /* State transition.*/
-  usbp->state = USB_ACTIVE;
+  /* State transition. tinyPFA: back to the state the suspend interrupted, not
+     always ACTIVE: a suspend just after a bus reset would otherwise wake up
+     ACTIVE with no endpoints configured.*/
+  usbp->state = usbp->configuration != 0U ? USB_ACTIVE :
+                usbp->address != 0U ? USB_SELECTED : USB_READY;
   /* Notification of suspend event.*/
   _usb_isr_invoke_event_cb(usbp, USB_EVENT_WAKEUP);
 }

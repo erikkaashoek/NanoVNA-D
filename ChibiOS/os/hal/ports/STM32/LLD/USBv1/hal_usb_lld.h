@@ -453,6 +453,36 @@ struct USBDriver {
 extern USBDriver USBD1;
 #endif
 
+#if defined(USB_DIAG) && USB_DIAG
+/* tinyPFA: ring of USB bus events, read by the "usbdiag" shell command. In
+   .bss: a bus reset (replug) leaves it alone, only an MCU reset clears it. The
+   first bus reset of a configured device freezes it, with a snapshot of the
+   registers as the reset found them.*/
+#define USB_DIAG_LOG  16
+typedef struct {
+  uint32_t t;                   /* system time, CH_CFG_ST_FREQUENCY ticks   */
+  uint16_t istr;                /* ISTR of the pass                         */
+  uint16_t cntr;                /* CNTR before the handlers ran             */
+  uint8_t  ev;                  /* 'R' reset, 'S' suspend, 'W' wakeup irq,
+                                   'F' wake on the first SOF                */
+  uint8_t  state;               /* driver state before the handlers ran     */
+  uint8_t  cfg;                 /* configuration                            */
+  uint8_t  line;                /* FNR RXDP/RXDM (bits 1/0)                 */
+} usb_diag_entry_t;
+typedef struct {
+  usb_diag_entry_t log[USB_DIAG_LOG];
+  uint16_t n;                   /* entries ever logged; next = n % LOG      */
+  uint16_t resets, susp, wkup, sof_wake, setups;
+  uint16_t last_setup;          /* bmRequestType << 8 | bRequest            */
+  uint32_t last_setup_t;
+  uint8_t  frozen;
+  uint8_t  snap_state, snap_ep0state, snap_cfg;
+  uint32_t snap_t;
+  uint16_t snap_cntr, snap_daddr, snap_epr0, snap_epr1, snap_fnr;
+} usb_diag_t;
+extern usb_diag_t usb_diag;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

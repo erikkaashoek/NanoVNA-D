@@ -192,7 +192,13 @@ void my_debug_log(int offs, char *log){
 #define DEBUG_LOG(offs, text)
 #endif
 
-static THD_WORKING_AREA(waThread1, 1024);
+// Static worst case (-fcallgraph-info=su, 2026-11-29): 832 B of frames (a
+// command script from the SD browser switching DISK LOG on: FatFs creating the
+// file) + ~220 B for an interrupt and a context switch, against 864 + 268 B
+// (the working area adds the context frames and PORT_INT_REQUIRED_STACK): 80 B
+// spare. Was 1024, with ~12 B spare on the same path before lcd_drawstring
+// stopped going through printf and browser_open_file was split.
+static THD_WORKING_AREA(waThread1, 864);
 static THD_FUNCTION(Thread1, arg)
 {
   (void)arg;
@@ -634,6 +640,17 @@ static int get_str_index(const char *v, const char *list)
   return -1;
 }
 
+// "current: " + entry n of a '|' list + tail: the reverse of get_str_index(), so a
+// bare command reports its setting in the words that set it again.
+static void shell_print_current(const char *list, int n, const char *tail)
+{
+  while (n-- > 0 && (list = strchr(list, '|')) != NULL) list++;
+  if (list == NULL) return;
+  const char *e = strchr(list, '|');
+  shell_printf("current: %.*s%s" VNA_SHELL_NEWLINE_STR,
+               e ? (int)(e - list) : (int)strlen(list), list, tail);
+}
+
 VNA_SHELL_FUNCTION(cmd_pause)
 {
   (void)argc;
@@ -713,6 +730,7 @@ VNA_SHELL_FUNCTION(cmd_mode)
     }
   }
   shell_printf("usage: mode {%s}" VNA_SHELL_NEWLINE_STR, cmd_mode_list);
+  shell_print_current(cmd_mode_list, stream_mode, "");
 }
 
 #ifdef __PHASE_NOISE__
@@ -924,7 +942,8 @@ VNA_SHELL_FUNCTION(cmd_freq)
 VNA_SHELL_FUNCTION(cmd_decimation)
 {
   if (argc != 1) {
-    shell_printf("usage: decimation {factor}" VNA_SHELL_NEWLINE_STR);
+    shell_printf("usage: decimation {factor}" VNA_SHELL_NEWLINE_STR
+                 "current: %u" VNA_SHELL_NEWLINE_STR, current_props.decimation);
     return;
   }
   uint32_t decm = my_atoui(argv[0]);
@@ -935,7 +954,9 @@ VNA_SHELL_FUNCTION(cmd_decimation)
 VNA_SHELL_FUNCTION(cmd_tau)
 {
   if (argc != 1) {
-    shell_printf("usage: tau {time(s)}" VNA_SHELL_NEWLINE_STR);
+    // tau is a whole number of 1 ms DSP blocks, so 3 decimals are exact
+    shell_printf("usage: tau {time(s)}" VNA_SHELL_NEWLINE_STR
+                 "current: %.3f" VNA_SHELL_NEWLINE_STR, get_tau());
     return;
   }
   float freq = my_atof(argv[0]);
@@ -963,6 +984,8 @@ VNA_SHELL_FUNCTION(cmd_log)
   }
 usage:
   shell_printf("usage: log {%s}" VNA_SHELL_NEWLINE_STR, cmd_list);
+  // type, then usb|off: both words "log" takes to set them again
+  shell_print_current(cmd_list, current_props.log_type, VNA_MODE(VNA_MODE_USB_LOG) ? " usb" : " off");
 }
 
 VNA_SHELL_FUNCTION(cmd_null)
@@ -1768,17 +1791,13 @@ static void stream_send_block(void)
 #else
   BaseChannel *s = (BaseChannel *)&SDU1;
 #endif
-  // Time limited: a plain streamWrite() blocks forever once the host stops
-  // draining, which leaves Thread1 stuck in here with the UI frozen and the
-  // shell unreachable - the device then needs a power cycle to recover. Losing
-  // a block is already a first class outcome, so drop it and stay alive.
-  // Plain blocking writes.  chnWriteTimeout() was tried here to survive a host
-  // that stops draining, but it stopped the stream working at all (zero bytes
-  // reached the host), so it is reverted until it can be worked out properly.
-  //
-  // KNOWN LIMITATION: if the host stops reading while in BULK, this blocks and
-  // the instrument becomes unreachable until it is power cycled.  A host tool
-  // MUST keep draining, and MUST send "mode normal" before it disconnects.
+  // Plain streamWrite(). On the USB serial port it does not block forever: the
+  // SDU write() waits at most USB_WRITE_TIMEOUT (100 ms, halconf.h) for a free
+  // buffer and then returns short, so a host that stops draining costs dropped
+  // blocks and a slow UI, not a hang. chnWriteTimeout() was tried here and
+  // stopped the stream working at all (zero bytes reached the host).
+  // A host tool should still keep draining and send "mode normal" (and read
+  // its reply) before it closes the port.
   streamWrite((BaseSequentialStream *)s, (uint8_t *)&h, sizeof(h));
   streamWrite((BaseSequentialStream *)s, stream_buffer, sizeof(stream_buffer));
   stream_ready = false;
@@ -3587,6 +3606,36 @@ VNA_SHELL_FUNCTION(cmd_threads)
 }
 #endif
 
+#if defined(USB_DIAG) && USB_DIAG
+// USB bus event ring (hal_usb_lld.c). "usbdiag clear" re-arms it.
+// States: 2 READY, 3 SELECTED (address), 4 ACTIVE (configured), 5 SUSPENDED.
+#define DIAG_MS(t) ((uint32_t)(t) / (CH_CFG_ST_FREQUENCY / 1000))
+VNA_SHELL_FUNCTION(cmd_usbdiag)
+{
+  (void)argv;
+  usb_diag_t *d = &usb_diag;
+  if (argc > 0) {
+    chSysLock();
+    memset(d, 0, sizeof(*d));
+    chSysUnlock();
+    return;
+  }
+  shell_printf("now %u ms state %u cfg %u: resets %u susp %u wkup %u sofwake %u setups %u, last %04x at %u ms" VNA_SHELL_NEWLINE_STR,
+               DIAG_MS(chVTGetSystemTimeX()), USBD1.state, USBD1.configuration, d->resets, d->susp, d->wkup,
+               d->sof_wake, d->setups, d->last_setup, DIAG_MS(d->last_setup_t));
+  if (d->frozen)
+    shell_printf("frozen by reset at %u ms: cntr %04x daddr %04x epr0 %04x epr1 %04x fnr %04x state %u ep0 %u cfg %u" VNA_SHELL_NEWLINE_STR,
+                 DIAG_MS(d->snap_t), d->snap_cntr, d->snap_daddr, d->snap_epr0, d->snap_epr1, d->snap_fnr,
+                 d->snap_state, d->snap_ep0state, d->snap_cfg);
+  uint16_t n = d->n;
+  for (uint16_t i = n > USB_DIAG_LOG ? n - USB_DIAG_LOG : 0; i < n; i++) {
+    usb_diag_entry_t *e = &d->log[i % USB_DIAG_LOG];
+    shell_printf("%c %u ms istr %04x cntr %04x state %u cfg %u dp%u dm%u" VNA_SHELL_NEWLINE_STR,
+                 e->ev, DIAG_MS(e->t), e->istr, e->cntr, e->state, e->cfg, (e->line >> 1) & 1, e->line & 1);
+  }
+}
+#endif
+
 #ifdef __USE_SERIAL_CONSOLE__
 #ifdef ENABLE_USART_COMMAND
 VNA_SHELL_FUNCTION(cmd_usart_cfg)
@@ -3895,6 +3944,9 @@ static const VNAShellCommand commands[] =
 #endif
 #ifdef ENABLE_THREADS_COMMAND
     {"threads"     , cmd_threads     , 0},
+#endif
+#if defined(USB_DIAG) && USB_DIAG
+    {"usbdiag"     , cmd_usbdiag     , 0},
 #endif
 #ifdef ENABLE_SI5351_TIMINGS
     {"t"           , cmd_si5351time  , CMD_WAIT_MUTEX},

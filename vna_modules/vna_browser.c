@@ -53,7 +53,7 @@ static void browser_draw_button(int idx, const char *txt) {
   b.border = (idx == selection) ? BROWSER_BUTTON_BORDER|BUTTON_BORDER_FALLING : BROWSER_BUTTON_BORDER|BUTTON_BORDER_RISE;
   if (txt == NULL) b.border|= BUTTON_BORDER_NO_FILL;
   draw_button(btn.x, btn.y, btn.w, btn.h, &b);
-  if (txt) lcd_printf(btn.x + btn.ofs, btn.y + (btn.h - FONT_STR_HEIGHT) / 2, txt);
+  if (txt) lcd_drawstring(btn.x + btn.ofs, btn.y + (btn.h - FONT_STR_HEIGHT) / 2, txt);
 }
 
 static char to_lower(char c) {return (c >='A' && c <= 'Z') ? c - 'A' + 'a' : c;}
@@ -90,27 +90,35 @@ static FRESULT sd_open_dir(DIR* dp, const TCHAR* path, const TCHAR* pattern) {
   return f_opendir(dp, path);
 }
 
-static void browser_open_file(int sel) {
+// Copies the name of file number sel of the current type to name. Separate and noinline so its DIR
+// and FILINFO (~170 B) are off the stack while the file is deleted or processed: a command script
+// runs all its commands from browser_open_file, and that was the deepest Thread1 path.
+static bool __attribute__((noinline)) browser_find_file(int sel, char *name) {
   FILINFO fno;
-  FRESULT res;
   DIR dj;
-  int cnt;
+  if (sd_open_dir(&dj, "", file_ext[keypad_mode]) != FR_OK) return false;  // open dir
+  while (sd_findnext(&dj, &fno) == FR_OK && sel != 0) sel--;              // skip sel files
+  f_closedir(&dj);
+  if (sel != 0) return false;
+  strcpy(name, fno.fname);
+  return true;
+}
+
+static void browser_open_file(int sel) {
+  char name[sizeof(((FILINFO *)0)->fname)];
+  FRESULT res;
   if ((uint16_t)sel >= file_count) return;
   if (f_mount(fs_volume, "", 1) != FR_OK) return;
 repeat:
-  cnt = sel;
-  if (sd_open_dir(&dj, "", file_ext[keypad_mode]) != FR_OK) return;  // open dir
-  while (sd_findnext(&dj, &fno) == FR_OK && cnt != 0) cnt--;         // skip cnt files
-  f_closedir(&dj);
-  if (cnt != 0) return;
+  if (!browser_find_file(sel, name)) return;
 
   // Delete file if in delete mode
-  if (browser_mode & BROWSER_DELETE) {f_unlink(fno.fname); return;}
+  if (browser_mode & BROWSER_DELETE) {f_unlink(name); return;}
 
   const char *error = NULL;
   bool leave_show = true;
   UINT size;
-  if (f_open(fs_file, fno.fname, FA_READ) != FR_OK) return;
+  if (f_open(fs_file, name, FA_READ) != FR_OK) return;
 
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
   switch (keypad_mode) {
@@ -203,7 +211,7 @@ finish:
       swap_bytes(buf_16, LCD_WIDTH);
       lcd_bulk(0, y, LCD_WIDTH, 1);
     }
-    lcd_printf(0, LCD_HEIGHT - 3*FONT_STR_HEIGHT, fno.fname);
+    lcd_drawstring(0, LCD_HEIGHT - 3*FONT_STR_HEIGHT, name);
   }
   break;
 #if 0
@@ -251,7 +259,7 @@ finish:
   f_close(fs_file);
   if (error) {
     lcd_clear_screen();
-    drawMessageBox(error, fno.fname, leave_show ? 2000 : 0);
+    drawMessageBox(error, name, leave_show ? 2000 : 0);
   }
   if (leave_show) return;
   // Process input

@@ -335,6 +335,9 @@
 // USB Send timeout
 #define USB_WRITE_TIMEOUT                    MS2ST(100)   // 100ms
 
+// tinyPFA: log USB bus events (reset/suspend/wakeup) in RAM, read with "usbdiag"
+#define USB_DIAG                             TRUE
+
 //#define STM32_USB_USE_FAST_COPY   TRUE
 //#define STM32_USB_USE_ISOCHRONOUS TRUE
 /*===========================================================================*/

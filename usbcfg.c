@@ -535,6 +535,14 @@ static void usb_event(USBDriver *usbp, usbevent_t event) {
  * (streaming).  Everything else is passed on to the CDC handler.
  */
 static bool vna_requests_hook(USBDriver *usbp) {
+#if defined(USB_DIAG) && USB_DIAG
+  /* Every SETUP passes here: shows whether EP0 still hears the host.*/
+  if (!usb_diag.frozen) {
+    usb_diag.setups++;
+    usb_diag.last_setup = (uint16_t)(usbp->setup.bmRequestType << 8 | usbp->setup.bRequest);
+    usb_diag.last_setup_t = osalOsGetSystemTimeX();
+  }
+#endif
 #ifdef __USB_AUDIO__
   if (((usbp->setup.bmRequestType & USB_RTYPE_TYPE_MASK) == USB_RTYPE_TYPE_STD) &&
       ((usbp->setup.bmRequestType & USB_RTYPE_RECIPIENT_MASK) == USB_RTYPE_RECIPIENT_INTERFACE)) {

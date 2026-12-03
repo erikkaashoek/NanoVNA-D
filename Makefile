@@ -81,16 +81,21 @@ endif
 # the stack used by the main() thread.
 # 0x200 left 88 B after "threads" (the main thread runs the shell commands that
 # are not CMD_WAIT_MUTEX), less than one 104 B FPU exception frame.
+# Static worst case (-fcallgraph-info=su, 2026-11-29): 336 B of frames ("reset
+# dfu" drawing its message with screen mirroring on) + ~220 B for an interrupt
+# and a context switch at that depth = 556 B. 0x280 leaves 84 B.
 ifeq ($(USE_PROCESS_STACKSIZE),)
-  USE_PROCESS_STACKSIZE = 0x300
+  USE_PROCESS_STACKSIZE = 0x280
 endif
 # Stack size to the allocated to the Cortex-M main/exceptions stack. This
 # stack is used for processing interrupts and exceptions.
 # 0x100 overflowed in phase noise mode: pn_isr's chain (~176 B) plus the 104 B
 # FPU exception frame and the tick handler (priority 2, preempts the I2S ISR)
 # came to ~320 B. Check with "threads", which reports the high-water mark.
+# Static worst case: 176 B (pn_isr chain) + 104 B FPU frame + 56 B (USART1 ISR,
+# priority 2) = 336 B; measured peak 288 B. 0x190 leaves 64 B.
 ifeq ($(USE_EXCEPTIONS_STACKSIZE),)
-  USE_EXCEPTIONS_STACKSIZE = 0x200
+  USE_EXCEPTIONS_STACKSIZE = 0x190
 endif
 #
 # Architecture or project specific options

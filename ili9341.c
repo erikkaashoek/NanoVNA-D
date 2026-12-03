@@ -757,21 +757,6 @@ void lcd_drawchar(uint8_t ch, int x, int y) {
   lcd_blitBitmap(x, y, FONT_GET_WIDTH(ch), FONT_GET_HEIGHT, FONT_GET_DATA(ch));
 }
 
-#ifndef lcd_drawstring
-void lcd_drawstring(int16_t x, int16_t y, const char *str)
-{
-  int x_pos = x;
-  while (*str) {
-    uint8_t ch = *str++;
-    if (ch == '\n') {x = x_pos; y+=FONT_STR_HEIGHT; continue;}
-    const uint8_t *char_buf = FONT_GET_DATA(ch);
-    uint16_t w = FONT_GET_WIDTH(ch);
-    lcd_blitBitmap(x, y, w, FONT_GET_HEIGHT, char_buf);
-    x += w;
-  }
-}
-#endif
-
 typedef struct {
   const void *vmt;
   int16_t start_x;
@@ -824,6 +809,14 @@ static msg_t lcd_put(void *ip, uint8_t ch) {
   }
   put_char(ps, ch);
   return MSG_OK;
+}
+
+// The string as is, through the same per-character path as lcd_printf (colour
+// escapes, '\n', current font) but without chvprintf: ~130 B less stack on every
+// drawing chain that only shows a fixed or preformatted string.
+void lcd_drawstring(int16_t x, int16_t y, const char *str) {
+  lcdPrintStream ps = {NULL, x, y, x, y, 0};
+  while (*str) lcd_put(&ps, (uint8_t)*str++);
 }
 
 // Simple print in buffer function

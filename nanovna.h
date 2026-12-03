@@ -1503,12 +1503,9 @@ void lcd_set_right_border(uint16_t t);
 void lcd_reset_right_border(void);
 void lcd_blitBitmap(uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *bitmap);
 void lcd_drawchar(uint8_t ch, int x, int y);
-#if 0
+// Draws a string as is (no format processing): same colour escapes, '\n' and font
+// as lcd_printf, without the printf engine's ~130 B of stack.
 void lcd_drawstring(int16_t x, int16_t y, const char *str);
-#else
-// use printf for draw string
-#define lcd_drawstring lcd_printf
-#endif
 int  lcd_printf(int16_t x, int16_t y, const char *fmt, ...);
 int  lcd_printfV(int16_t x, int16_t y, const char *fmt, ...);
 int  lcd_drawchar_size(uint8_t ch, int x, int y, uint8_t size);

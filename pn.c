@@ -510,7 +510,7 @@ void pn_draw_labels(void)
   for (int d = 0; d <= PN_DECADES; d++) {
     int x = OFFSETX + CELLOFFSETX + d * WIDTH / PN_DECADES - (d ? 3 * sFONT_WIDTH / 2 : 0);
     if (d == PN_DECADES) x = LCD_WIDTH - 6 * sFONT_WIDTH;
-    lcd_printf(x, FREQUENCIES_YPOS, "%s", lab[d]);
+    lcd_drawstring(x, FREQUENCIES_YPOS, lab[d]);
   }
 }
 
@@ -560,7 +560,7 @@ static void fill(int x, int y, int w, int h)
 // string: print, then clear the rest of the field explicitly.
 static void text(int x, int y, int x_end, const char *s)
 {
-  lcd_printf(x, y, "%s", s);
+  lcd_drawstring(x, y, s);
   for (; *s; s++) x += FONT_GET_WIDTH((uint8_t)*s);
   fill(x, y, x_end - x, FONT_STR_HEIGHT);
 }
@@ -591,7 +591,7 @@ void pn_draw_panel(int right)
   text(x0, 14, xm - 10, buf);
   plot_printf(buf, sizeof buf, ok ? "%6.1f" : "  ----", L);
   int x = big(x0, 26, buf);
-  lcd_printf(x + 4, 37, "dBc/Hz");
+  lcd_drawstring(x + 4, 37, "dBc/Hz");
   int k = (sweep_points - 1) / (PN_DECADES * 8);
   if (k < 1) k = 1;
   buf[0] = 0;
@@ -619,7 +619,7 @@ void pn_draw_panel(int right)
   text(xm, 14, LCD_WIDTH, buf);
   plot_printf(buf, sizeof buf, jit < 10.0f ? "%5.3f" : "%5.1f", jit);
   x = big(xm, 26, buf);
-  lcd_printf(x + 4, 26, "ps rms");
+  lcd_drawstring(x + 4, 26, "ps rms");
   plot_printf(buf, sizeof buf, "%.1furad", phi * 1e6f);
   text(x + 4, 37, LCD_WIDTH, buf);
 
@@ -627,7 +627,7 @@ void pn_draw_panel(int right)
   static const char *const dec[PN_STAGES] = {"100-1k", "10-100", "1-10", "0.1-1"};
   for (int s = PN_STAGES - 1, c = 0; s >= 0; s--, c++) {
     int xs = x0 + c * (LCD_WIDTH - x0) / PN_STAGES;
-    lcd_printf(xs, 70, "%s", dec[s]);
+    lcd_drawstring(xs, 70, dec[s]);
     int xb = xs + 6 * FONT_WIDTH;     // bar, then room for a 5 digit frame count
     int w  = widx[s] * 28 / PN_N;
     if (full[s]) w = 28;

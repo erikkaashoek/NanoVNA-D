@@ -299,6 +299,43 @@ OSAL_IRQ_HANDLER(STM32_USB1_HP_HANDLER) {
  *
  * @isr
  */
+#if defined(USB_DIAG) && USB_DIAG
+usb_diag_t usb_diag;
+
+static void usb_diag_log(USBDriver *usbp, uint32_t istr, uint8_t ev) {
+  usb_diag_t *d = &usb_diag;
+  if (d->frozen)
+    return;
+  /* The first bus reset of a configured device is the replug after a lockup
+     (or a host reset): keep what the registers looked like, then stop.*/
+  if (ev == 'R' && usbp->configuration != 0U) {
+    d->snap_t        = osalOsGetSystemTimeX();
+    d->snap_cntr     = (uint16_t)STM32_USB->CNTR;
+    d->snap_daddr    = (uint16_t)STM32_USB->DADDR;
+    d->snap_epr0     = (uint16_t)STM32_USB->EPR[0];
+    d->snap_epr1     = (uint16_t)STM32_USB->EPR[1];
+    d->snap_fnr      = (uint16_t)STM32_USB->FNR;
+    d->snap_state    = (uint8_t)usbp->state;
+    d->snap_ep0state = (uint8_t)usbp->ep0state;
+    d->snap_cfg      = usbp->configuration;
+    d->frozen        = 1U;
+  }
+  usb_diag_entry_t *e = &d->log[d->n++ % USB_DIAG_LOG];
+  e->t     = osalOsGetSystemTimeX();
+  e->istr  = (uint16_t)istr;
+  e->cntr  = (uint16_t)STM32_USB->CNTR;
+  e->ev    = ev;
+  e->state = (uint8_t)usbp->state;
+  e->cfg   = usbp->configuration;
+  e->line  = (uint8_t)(STM32_USB->FNR >> 14);
+}
+#define USB_DIAG_LOG_EV(usbp, istr, ev) usb_diag_log(usbp, istr, ev)
+#define USB_DIAG_COUNT(field)           (usb_diag.field++)
+#else
+#define USB_DIAG_LOG_EV(usbp, istr, ev)
+#define USB_DIAG_COUNT(field)
+#endif
+
 OSAL_IRQ_HANDLER(STM32_USB1_LP_HANDLER) {
   OSAL_IRQ_PROLOGUE();
 
@@ -308,16 +345,31 @@ OSAL_IRQ_HANDLER(STM32_USB1_LP_HANDLER) {
 
   /* USB bus reset condition handling.*/
   if ((istr & ISTR_RESET) != 0U) {
+    USB_DIAG_COUNT(resets);
+    USB_DIAG_LOG_EV(usbp, istr, 'R');
     _usb_reset(usbp);
   }
 
   /* USB bus SUSPEND condition handling.*/
   if ((istr & ISTR_SUSP) != 0U) {
-    STM32_USB->CNTR |= CNTR_FSUSP;
+    USB_DIAG_COUNT(susp);
 #if STM32_USB_LOW_POWER_ON_SUSPEND
+    STM32_USB->CNTR |= CNTR_FSUSP;
     STM32_USB->CNTR |= CNTR_LP_MODE;
-#endif
     _usb_suspend(usbp);
+#else
+    /* tinyPFA: FSUSP is never set. It saves nothing without LP mode, and
+       while it is set the peripheral answers nothing, EP0 included; a wakeup
+       that is lost or undone then leaves the device dead until a bus reset
+       (replug), which is what an idle device did after a host selective
+       suspend. Without it the peripheral stays live and the first SOF after
+       the suspend (below) is the wakeup. Logged once per suspend: the idle
+       bus may raise SUSP again.*/
+    if (usbp->state != USB_SUSPENDED) {
+      USB_DIAG_LOG_EV(usbp, istr, 'S');
+      _usb_suspend(usbp);
+    }
+#endif
   }
 
   /* USB bus WAKEUP condition handling.*/
@@ -333,19 +385,26 @@ OSAL_IRQ_HANDLER(STM32_USB1_LP_HANDLER) {
       STM32_USB->CNTR |= CNTR_LP_MODE;
     }
 #else
-    /* tinyPFA: without LP mode the RXDP noise filter only does harm. If the
-       interrupt is serviced after the host's resume K-state has ended, RXDP
-       samples live traffic, the wakeup is dropped and FSUSP stays set: the
-       peripheral then answers nothing, EP0 included, until a bus reset
-       (replug). Seen as "USB blocked" after a firmware update. A real idle bus
-       simply raises SUSP again 3 ms later.*/
+    /* tinyPFA: no RXDP noise filter without LP mode (it dropped real wakeups
+       serviced after the resume K-state), and only a suspended driver wakes.*/
+    USB_DIAG_COUNT(wkup);
+    USB_DIAG_LOG_EV(usbp, istr, 'W');
     STM32_USB->CNTR &= ~CNTR_FSUSP;
-    _usb_wakeup(usbp);
+    if (usbp->state == USB_SUSPENDED)
+      _usb_wakeup(usbp);
 #endif
   }
 
   /* SOF handling.*/
   if ((istr & ISTR_SOF) != 0U) {
+#if !STM32_USB_LOW_POWER_ON_SUSPEND
+    /* tinyPFA: the host is sending frames again, so the bus has resumed.*/
+    if (usbp->state == USB_SUSPENDED) {
+      USB_DIAG_COUNT(sof_wake);
+      USB_DIAG_LOG_EV(usbp, istr, 'F');
+      _usb_wakeup(usbp);
+    }
+#endif
     _usb_isr_invoke_sof_cb(usbp);
   }
 

@@ -28,13 +28,16 @@ sizeable change):
 
 | Resource | Total | Used | Free |
 |---|---|---|---|
-| Flash (`flash0`) | 142 KB | 104,832 B (72.1%) | 40,576 B (~39.6 KB) |
-| SRAM (`ram0`) | 40 KB | 37,656 B | 3,304 B to end of RAM, 3,272 B below the boot breadcrumb |
+| Flash (`flash0`) | 142 KB | 106,100 B (73.0%) | 39,308 B (~38.4 KB) |
+| SRAM (`ram0`) | 40 KB | 37,488 B | 3,472 B to end of RAM, 3,440 B below the boot breadcrumb |
 | USB packet memory (PMA) | 512 B | 500 B | 12 B |
 
 Measured after the main stack went 256 → 512 B and the process stack 512 →
-768 B (see "Stack space"), with the PN start-up AGC, LO centring and FLOOR
-CORRECT. The streaming modes cost ~1,900 B
+768 B (see "Stack space"), with the PN start-up AGC, LO centring, FLOOR
+CORRECT and the USB suspend fix plus its `usbdiag` ring (`USB_DIAG` in
+halconf.h: 972 B flash, mostly the command's format strings, and 232 B `.bss`;
+set it FALSE to get both back), and with the stacks shrunk by 400 B (see "Stack
+space"). The streaming modes cost ~1,900 B
 flash and 800 B of `.bss` (almost all of it the shared `stream_buffer`). The
 phase noise mode costs ~6.1 KB flash (`pn.o` text is 5.2 KB, a third of it the
 panel drawing at `-Og` — the place to trim if flash gets tight) and 320 B of
@@ -56,7 +59,7 @@ these live at the top of it:
   `__early_init` breaks silently.
 - `BOOT_MAGIC_SEEN_ADDRESS` (the `dfu status` breadcrumb) is 16 bytes below
   that, **0x20009FE0**. That is the real ceiling for `.bss`.
-- The stacks are at the *bottom* of RAM (0x20000000–0x20000500), not the top, so
+- The stacks are at the *bottom* of RAM (0x20000000–0x20000410), not the top, so
   they are not the thing that constrains `.bss`.
 
 ## Stack space: check it after every change
@@ -66,29 +69,60 @@ margins and report them.** A stack overflow here does not crash loudly — the
 device simply hangs (screen frozen, USB dead), which is easy to mistake for a
 USB problem.
 
-| Stack | Where | Size | Used by | Measured peak (PN mode + shell traffic) |
-|---|---|---|---|---|
-| Main / exceptions (MSP) | 0x20000000–0x20000200 | 512 B (`USE_EXCEPTIONS_STACKSIZE`) | every ISR, nested ones included | 288 B |
-| Process (`main` thread) | 0x20000200–0x20000500 | 768 B (`USE_PROCESS_STACKSIZE`) | the shell loop and every shell command that is not `CMD_WAIT_MUTEX` (`threads` among them) | 368 B |
-| Thread1 (`sweep`) | `waThread1` | 1024 B | UI, sweep / `pn_process`, drawing, `CMD_WAIT_MUTEX` commands | 504 B |
-| Shell | `waThread2` | 442 B | serial-console shell | — |
+| Stack | Where | Size | Used by | Static worst case | Measured peak |
+|---|---|---|---|---|---|
+| Main / exceptions (MSP) | 0x20000000–0x20000190 | 400 B (`USE_EXCEPTIONS_STACKSIZE`) | every ISR, nested ones included | 336 B | 256 B |
+| Process (`main` thread) | 0x20000190–0x20000410 | 640 B (`USE_PROCESS_STACKSIZE`) | start-up, the shell loop and every shell command that is not `CMD_WAIT_MUTEX` | 336 + 220 = 556 B | 440 B |
+| Thread1 (`sweep`) | `waThread1` | 864 B + 268 B context/margin = 1136 B | UI, sweep / `pn_process`, drawing, `CMD_WAIT_MUTEX` commands | 832 + 220 = 1052 B | 760 B |
 
-The process stack was 512 B and `threads` left only 88 B free — less than the
-104 B FPU frame an interrupt pushes onto the interrupted thread's stack. Below it
-is the top of the main stack, so an overflow there corrupts live ISR frames.
+Shrunk on 2026-11-29 from 512 / 768 / 1024 B (400 B of RAM back) after the static
+analysis below showed Thread1 had only ~12 B to spare on its deepest path. Two
+changes made room: `lcd_drawstring` stopped being a `lcd_printf` macro, and
+`browser_open_file` moved its directory scan into a noinline helper. The serial
+shell thread (`waThread2`, `VNA_SHELL_THREAD`) is compiled out.
+
+Per-thread overhead on top of the function frames: ~220 B. That is the 104 B FPU
+exception frame, plus either the fake frame `_port_irq_epilogue` pushes when an
+ISR reschedules or the 100 B `port_intctx` of the context switch. A ChibiOS working
+area reserves 268 B (intctx + extctx + `PORT_INT_REQUIRED_STACK` 64). That 64 is
+not slack: it covers the ISR-exit frame, so do not trim it. The process stack is a
+plain linker region, so it needs the same ~220 B inside its size.
 
 How to check:
 
-1. **Static:** `-fstack-usage` is on, so `sort -u build/obj/*.su` lists every
-   frame. Add up the worst ISR chain, then add the **104 B FPU exception frame**
-   (any ISR that touches the FPU makes a preempting ISR stack the extended frame)
-   and the chain of whatever can preempt it. The system tick
-   (`STM32_ST_IRQ_PRIORITY` 2, ~40 B chain), USART1 and the touch ADC (both 2)
-   preempt everything at priority 3 — the I2S DMA, USB, SPI and I2C ISRs.
-2. **On the device:** exercise the change (including shell traffic), then run
+1. **Static, whole call graph:**
+   - Build with call graphs into a separate folder:
+     `make -j8 BUILDDIR=build_ci USE_COPT=-fcallgraph-info=su`. Same code; the
+     binary differs only in the build timestamp.
+   - Run `python python/tools/stackan.py build_ci/obj` for the worst chain of
+     `main`, `Thread1` and every `Vector*`.
+   - It resolves calls through function pointers with a table: shell commands
+     split by their `CMD_*` flags, menu callbacks, keypad inputs, trace value
+     functions, printf streams per front end, USB callbacks.
+   - Add a new dispatch site to that table, or the chain stops there.
+   - `--top N` lists the largest frames. `--redir A>B=C`, `--set F=N`,
+     `--node`, `--exclude F` are what-ifs.
+   - Threads: add ~220 B. Main stack: the deepest priority-3 chain + 104 B FPU frame
+     + the deepest priority-2 chain. The tick, USART1 and the touch ADC (priority 2)
+     preempt the I2S DMA, USB, SPI and I2C ISRs (priority 3).
+2. **Single frames:** `-fstack-usage` is on, so `sort -u build/obj/*.su` lists
+   every frame.
+3. **On the device:** exercise the change (including shell traffic), then run
    `threads`. It prints each thread's untouched stack (`stk free`, from
    `CH_DBG_FILL_THREADS`) and the main stack's high-water mark (crt0 fills it with
-   0x55 at boot).
+   0x55 at boot). Measured peaks are well below the static worst case: the deep
+   paths (SD card file create, screen mirroring) are rare. Size by the static
+   figure.
+
+Deepest paths at the current sizes:
+- **Thread1:** a command script from the SD browser switching DISK LOG on, with
+  FatFs `f_open` + `dir_register` (136 + 136 B) creating the file.
+- **Main thread:** `reset dfu` drawing its message while screen mirroring sends it
+  over USB.
+- **Main stack:** `pn_isr` preempted by the tick or USART1.
+- What costs the most: FatFs frames (`f_unlink` 256 B, `f_rename` 272 B),
+  `pn_draw_panel` 176 B, `browser_draw_page` 176 B, and `chvprintf` 112 B behind
+  every `lcd_printf` / `shell_printf`.
 
 The main stack was 256 B until phase noise mode overflowed it: `pn_isr`'s chain
 (Vector 8 + `i2s_lld_serve_rx_interrupt` 16 + `pn_isr` 96 + `dsp_process_sub` 56
@@ -166,8 +200,51 @@ frozen too, i.e. the firmware had hung — the main-stack overflow described und
 `d07db22` and the bigger stacks running, the screen still updating: right after a
 BULK capture whose host script stopped the stream by sending `mode normal` and
 closing the port while blocks were still flowing; the next open failed. So the
-wakeup fix does not cover it, and **closing the port while the device streams is
-a reproducible trigger** — start there. Count USB events (reset / suspend /
+wakeup fix does not cover it. It is **not streaming-specific**: on 2026-11-29 a
+script that opened and closed the port around every command ran `mode pn`, waited
+150 s, read `pn`, `capture` and `gain` fine, then sent `mode normal` with only a
+3 s timeout, did not check that the reply arrived, and closed; the very next open
+failed the same way (release v1.2.00-228-g48edfa2, no BULK; screen kept updating).
+Then two cleaner observations on 2026-11-29 showed **no close-while-sending is
+needed — an idle device with the port closed locks up by itself**:
+- A replug at 12:03:12 enumerated fine (EP0 alive). The port stayed closed and
+  untouched; the first open at 12:08 failed.
+- A controlled test: reboot, then at 12:09:17 one session read every reply up to
+  `ch> ` and closed cleanly. The port stayed closed and idle for 6 min in NORMAL
+  mode, and the open at 12:15:26 failed.
+The Windows power plan has **USB selective suspend enabled**, so the prime suspect
+is the bus suspend → resume path (SUSP / WKUP handling, `usb_event` SUSPEND /
+WAKEUP). Counterpoint: a 150 s closed-port idle in PN mode reopened fine. Host
+scripts must still read every reply up to `ch> ` before closing. Nothing in
+`set_stream_mode()` touches USB.
+
+Code analysis (2026-11-29). Verified from the code:
+- The only state that silences the whole peripheral, EP0 included, while the CPU
+  runs is `CNTR_FSUSP` = 1. It is set on every SUSP and cleared only by WKUP or a
+  bus reset.
+- EP0 cannot wedge in software: every SETUP resets the EP0 state machine.
+- The LP ISR handles RESET → SUSP → WKUP in that order, from one ISTR read. A SUSP
+  that is pending alongside a RESET therefore sets FSUSP *after* the reset.
+- `_usb_wakeup()` sets USB_ACTIVE unconditionally. After a RESET+WKUP in one pass
+  that means ACTIVE with no endpoints configured: a real bug, but it would hang
+  rather than go quiet.
+- Close-while-sending only affects the CDC data endpoints. A write waits at most
+  `USB_WRITE_TIMEOUT` (100 ms, halconf.h) and returns short, so the "blocks
+  forever" comment in `stream_send_block()` is out of date.
+- The queues are reset on SUSPEND while a packet is still on EP1. When that
+  packet's completion arrives, `sduDataTransmitted()` releases a buffer from an
+  empty queue, so the counter wraps and stale buffers are resent.
+
+Proposed fix:
+- Never set FSUSP (without LP_MODE it saves nothing), and wake on the first SOF
+  while USB_SUSPENDED.
+- `_usb_wakeup()` restores ACTIVE / SELECTED / READY from the configuration and
+  address.
+- `sduDataTransmitted()` releases a buffer only if the queue is non-empty.
+
+Diagnostic: a small `.bss` ring of the RESET / SUSP / WKUP passes (ISTR, CNTR,
+RXDP/RXDM, state) plus the SETUPs, frozen at the first RESET with configuration
+≠ 0, i.e. the replug. Count USB events (reset / suspend /
 wakeup / configured) in RAM and
 read them back after the replug — the firmware survives it on battery.
 
@@ -491,7 +568,8 @@ dfu-util -a 0 -s 0x08000000:leave -D build/ch.bin
 This works from `f30c474` on. Older builds' `dfu` / `reset dfu` take the
 magic-word route and just reboot on F303 — use the button once to get past them.
 After the `:leave` the shell answers within ~2 s. The `bcdDevice` bump moved the
-VCP from COM18 to COM20; find it by VID 0483 / PID 5740 rather than assuming. If
+VCP from COM18 to COM20; find it by VID 0483 / PID 5740 and USB serial "400"
+rather than assuming (another unit on this PC shares the VID/PID). If
 the port enumerates but will not open, see "USB dead after a firmware update".
 
 ## ADC operating point, and the AGC trap
@@ -596,6 +674,12 @@ expansion references `break_on_operation`, a parameter of `sweep()`.
 
 ## Display and UI rules
 
+- **`lcd_drawstring` draws a string as is** (it was a `#define` for `lcd_printf`
+  until 2026-11-29). It handles the colour escapes, `'\n'` and the current font,
+  but not `%`. Use it for fixed or preformatted text: it saves `lcd_printf`'s
+  ~160 B of stack on every drawing chain. Menu labels go through `plot_printf`
+  once and are then drawn as is, so a literal percent sign in a label is `%%`, not
+  `%%%%`.
 - **Fonts are proportional.** Trailing spaces do not erase a longer previous
   string, so a field whose length changes leaves stale characters. Clear the
   rest of the field explicitly (see `text()` in [pn.c](pn.c)).
@@ -628,7 +712,25 @@ Everything can be driven over the VCP without touching the instrument:
   menu; its buttons are at x > `LCD_WIDTH - MENU_BUTTON_WIDTH` (389). Button
   heights depend on the item count, so find positions from a screenshot.
 - `pn`, `gain`, `dfu status` and `i2c page reg` read back state without changing
-  it.
+  it. So do bare `mode`, `tau`, `decimation` and `log` (since 2026-12-03): usage
+  line, then `current: <value>` in the words that set it again:
+  - `normal|bulk|audio|pn`;
+  - seconds with 3 decimals (tau is whole 2 ms blocks at the default bandwidth, so
+    `tau 0.005` reads back `0.006`);
+  - the factor;
+  - `<phase|unwrapped|frequency> <usb|off>`.
+  tinyMCP's tools parse these; keep the format.
+- **Find the port by USB serial "400"**, not by VID/PID alone: another unit (COM14)
+  shares 0483:5740.
+- Other Claude sessions use the tinyPFA through the tinyMCP server: `phase_noise`,
+  `stability` and state queries. Before flashing or a long test, ask the tinyMCP
+  session to reserve the unit for you. Tell it "done" afterwards, and send it any
+  change to the console format.
+- Every helper must read each reply up to the `ch> ` prompt before sending the
+  next command or closing the port. `capture`, `touch` and `release` included.
+- A remote tap must last ~0.5 s between `touch` and `release`, or the UI loop
+  misses it in NORMAL mode. In NORMAL mode a tap on the plot selects the nearest
+  trace; in PN mode it opens the menu.
 
 ## Conventions
 
