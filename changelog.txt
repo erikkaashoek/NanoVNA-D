@@ -1,0 +1,43 @@
+tinyPFA firmware changelog
+==========================
+
+Newest release first. The firmware files in this folder carry the same version
+in their name, e.g. tinyPFA_v1.2.00-231-g8ee5a4b.bin. Older files are in the
+"old" folder.
+
+How to update: https://www.tinydevices.org/wiki/pmwiki.php?n=TinyPFA.FW
+
+
+v1.2.00-231-g8ee5a4b  (2026-12-07)
+------------------------------------
+- USB: changed how the firmware handles the PC suspending and waking the USB
+  connection. Meant to fix two problems: the serial port sometimes could not be
+  opened after the tinyPFA had been idle ("A device attached to the system is
+  not functioning", cured only by re-plugging), and a wake-up signal on an idle
+  or unconnected USB port making the firmware act as if a PC were connected.
+- New console command "usbdiag": a log of USB events, kept across a re-plug,
+  to help find USB problems. Please send its output with any USB problem report.
+- Console: "mode", "tau", "decimation" and "log" without a value now also show
+  the current setting, e.g. "current: 0.100".
+- CONFIG/BRIGHTNESS shows "70%" instead of "70%%".
+- File names containing "%" are shown correctly in the SD card browser.
+- Less RAM used for stacks (400 bytes freed); no change in function.
+
+
+v1.2.00-228-g48edfa2  (2026-11-29)
+------------------------------------
+- New MODE menu at the top of the main menu: NORMAL, BULK STREAM, USB AUDIO,
+  PHASE NOISE.
+- Phase noise mode: L(f) of B-A in dBc/Hz from 0.1 Hz to 1 kHz offset, with
+  integrated jitter. Sets the input gain and centres the local oscillator at
+  every start. PN STORE FLOOR and PN FLOOR CORRECT store and subtract the
+  instrument's own noise floor.
+- BULK STREAM: raw samples of both inputs over the USB serial port.
+- USB AUDIO: the tinyPFA appears on the PC as a 48 kHz stereo line input,
+  "tinyPFA Line In".
+- DFU mode without the jog button: CONFIG/DFU, or the "dfu" console command.
+- New console commands: mode, pn, gain, dfu.
+- Fixed: input A and B could swap after the ADC was restarted.
+
+
+Older releases: no changelog.

@@ -732,6 +732,20 @@ Everything can be driven over the VCP without touching the instrument:
   misses it in NORMAL mode. In NORMAL mode a tap on the plot selects the nearest
   trace; in PN mode it opens the menu.
 
+## Releases
+
+1. Commit, then do a clean build: the version is `git describe --tags`, passed
+   in as `-DVERSION`, which make does not track. Check with the `version`
+   command.
+2. Add the release to [changelog.txt](changelog.txt), newest first, with a
+   heading line that starts with the version up to the commit count
+   (`v1.2.00-231`, the `-g<hash>` optional). It is written for users
+   downloading firmware, not developers.
+3. Run `dorelease.bat` (git-ignored, CRLF). It refuses a release without a
+   changelog entry, copies `.bin`/`.hex`, makes the `.dfu`, moves older files
+   to `Z:\tinyPFA\DFU\old`, and puts `changelog.txt` next to the firmware.
+   That folder is served as http://dfu.tinydevices.org/tinyPFA/DFU/.
+
 ## Conventions
 
 - Follow the existing brace/indent style (2 spaces, K&R). `.clang-format` exists
