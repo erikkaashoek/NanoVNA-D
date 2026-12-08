@@ -572,6 +572,55 @@ VCP from COM18 to COM20; find it by VID 0483 / PID 5740 and USB serial "400"
 rather than assuming (another unit on this PC shares the VID/PID). If
 the port enumerates but will not open, see "USB dead after a firmware update".
 
+## Synthesizer: Si5351A or a clone, detected at boot
+
+`si5351_detect()` in [si5351.c](si5351.c) reads reserved registers 5, 6, 184 and
+185 once in `si5351_init()`, before Thread1 exists (the I2C helpers have no lock).
+The method comes from the tinyGPSDO firmware:
+
+| Part | reg 5 | reg 6 | reg 184/185 (shown, not used) | Plan |
+|---|---|---|---|---|
+| Si5351A | `FF` | `00` | `60 60` | `band_strategy_H4_SI5351` |
+| SMC5351A (= SJWCH5351A-GT, "SWC5351") | `00` | `FF` | `17 17` | `band_strategy_H4_SMC5351` |
+| anything else | | | | the manual MODE setting (`config._band_mode`) |
+
+- The SMC5351A pattern was confirmed on the tinyGDO 12E5070913C2 (2026-12-08);
+  the tinyGPSDO project measured three boards.
+- **The tinyPFA on the bench reads `00 00` / `00 00`**, with the reads verified:
+  register 183 read back the `0x40` the driver writes. That is a third,
+  unidentified part, so it stays "unknown" and keeps the Si5351 plan.
+- `info` ends with `Synthesizer: <name> (r5 r6 r184 r185)`. The VERSION screen
+  shows the same next to the TCXO, and the CONFIG → EXPERT SETTINGS → MORE → MODE
+  button shows the part. A `?` (`Si5351?`, `MS5351?`) means not identified; only
+  then does the button toggle.
+- **The SMC5351 table** keeps the VCO within 150–950 MHz (it locks to about
+  990 MHz), and fractional dividers at 8 or more, otherwise exactly 4, 6 or 8.
+  - Bands: PLLA 832 MHz to 103.9 MHz, then VCO = 8 f / 6 f / 4 f to 237 MHz,
+    then the LO's odd harmonics.
+  - The edges are absolute, so THRESHOLD does not apply to it.
+  - Checked 2026-12-08 on the SMC5351 tinyGDO with the tinyGTC: VCO 948 MHz
+    with DIVBY4 (237 MHz), 900 MHz with /6, and 896 MHz with /8 all locked and
+    exact.
+  - The /8 and /6 corners at ~949 MHz would need raw register writes, so they
+    are not tested.
+  - The "MS5351" table is for a different clone (MS5351M, NanoVNA v3.6). It runs
+    the VCO to 1200 MHz, which the SMC5351 cannot do.
+- **Fixed 2026-12-08: nothing above 101 MHz worked.**
+  - In `SI5351_FIXED_MULT` bands only INTERNAL SIDE (off by default) retuned
+    PLLB, yet CLK2, the codec's 8 MHz MCLK, was computed as if PLLB were at
+    `freq × fdiv`. At 110 MHz the codec got ~7.56 MHz, the ADC ran at ~181 kHz,
+    and the IF missed the DSP.
+  - Measured with ZG010 on both inputs through 20 dB: 10/50/100 MHz −7 dBm, but
+    110/150/200 MHz −46/−62/−36 dBm with 26–178 Hz PLL errors.
+  - Now, without the side channel, a band change puts PLLB at
+    `PLL_N_2 × xtal` (832 MHz) and CLK2 is derived from it, as in the fixed-PLL
+    bands.
+  - After the fix: 110, 150, 200 and 237 MHz all read −8 dBm (−9 at 237), with
+    B−A steady near zero.
+- `sweep cw <Hz>` is misparsed: `my_atoui("cw")` reads the `c` as a hex digit,
+  so it sets start 800 Hz / stop <Hz>. Use `sweep <Hz> <Hz>` (and do not trust
+  `sweep center`).
+
 ## ADC operating point, and the AGC trap
 
 **`do_agc()` overwrites the MICPGA gain at the end of every sweep.** Any `gain N`

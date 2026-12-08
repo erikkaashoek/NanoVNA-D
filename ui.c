@@ -608,7 +608,8 @@ show_version(void)
     do {shift>>=1; y+=5;} while (shift&1);
     lcd_drawstring(x, y+=str_height-5, info_about[i++]);
   }
-  lcd_printf(x, y+= str_height, "TCXO = %q" S_Hz, config._xtal_freq);
+  lcd_printf(x, y+= str_height, "TCXO = %q" S_Hz "   Synth: %s (%02x %02x %02x %02x)", config._xtal_freq,
+             si5351_chip_name(), si5351_id[0], si5351_id[1], si5351_id[2], si5351_id[3]);
 
   y+=str_height*2;
   // Update battery and time
@@ -1939,9 +1940,10 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_sel_acb)
 {
   (void)data;
   if (b){
-    b->p1.text = config._band_mode == 0 ? "Si5351" : "MS5351";
+    b->p1.text = si5351_chip_name();    // detected part, or "Si5351?" / "MS5351?"
     return;
   }
+  if (si5351_chip != SI5351_CHIP_UNKNOWN) return;   // detected: the plan follows the part
   config._band_mode = config._band_mode == 0 ? 1 : 0;
   si5351_set_band_mode(config._band_mode);
 }

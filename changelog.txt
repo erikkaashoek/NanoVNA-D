@@ -8,6 +8,25 @@ in their name, e.g. tinyPFA_v1.2.00-231-g8ee5a4b.bin. Older files are in the
 How to update: https://www.tinydevices.org/wiki/pmwiki.php?n=TinyPFA.FW
 
 
+v1.2.00-233  (2026-12-08)
+-------------------------
+- Fixed: measurements above about 101 MHz did not work. The input levels read
+  30 to 55 dB too low and the frequency was off by 25 to 180 Hz, because the ADC
+  clock was set wrong in the synthesizer's upper frequency bands. Checked at
+  110, 150, 200 and 237 MHz: now the same levels and accuracy as below 100 MHz.
+- The synthesizer chip is now recognised at start-up: a genuine Si5351A, or
+  the SMC5351A clone (also sold as SJWCH5351A-GT) that some newer boards
+  carry. Each gets its own frequency plan. The SMC5351A plan stays within
+  what that chip can do, which the Si5351 plan above 120 MHz does not.
+- CONFIG/EXPERT SETTINGS/MORE/MODE now shows the recognised chip and then
+  cannot be changed. It is only used when the chip is not recognised; it then
+  shows "Si5351?" or "MS5351?".
+- The console command "info" ends with a line such as
+  "Synthesizer: Si5351 (ff 00 60 60)". If it shows a "?", please send that
+  line together with the marking on the synthesizer chip, so the chip can be
+  added.
+
+
 v1.2.00-231-g8ee5a4b  (2026-12-07)
 ------------------------------------
 - USB: changed how the firmware handles the PC suspending and waking the USB

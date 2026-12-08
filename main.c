@@ -3494,6 +3494,10 @@ VNA_SHELL_FUNCTION(cmd_info)
   int i = 0;
   while (info_about[i])
     shell_printf("%s" VNA_SHELL_NEWLINE_STR, info_about[i++]);
+  // "?": not identified, the manual MODE setting chose the plan. Then the four
+  // registers the detection reads (5, 6, 184, 185), for adding new parts.
+  shell_printf("Synthesizer: %s (%02x %02x %02x %02x)" VNA_SHELL_NEWLINE_STR, si5351_chip_name(),
+               si5351_id[0], si5351_id[1], si5351_id[2], si5351_id[3]);
 }
 #endif
 

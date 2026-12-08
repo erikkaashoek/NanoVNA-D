@@ -70,7 +70,7 @@ Attach:tinyPFA_mode_menu.png
 *** '''SET DATE'''
 *** '''SET TIME'''
 *** '''MORE'''
-**** '''MODE''' the synthesizer chip on the board, Si5351 or MS5351
+**** '''MODE''' shows the synthesizer chip, recognised at start-up: Si5351 or SMC5351, each with its own frequency plan, and then cannot be changed. Only when the chip is not recognised it shows "Si5351?" or "MS5351?" and selects the frequency plan by hand
 **** '''SEPARATOR''' the decimal separator, dot or comma
 **** '''DUMP FIRMWARE''' saves the firmware to the SD card
 **** '''LOAD COMMAND SCRIPT''' runs a file of remote control commands from the SD card

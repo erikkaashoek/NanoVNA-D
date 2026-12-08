@@ -51,6 +51,8 @@ static void si5351_reset_cache(void){
   current_offset  = 0;
 }
 
+static void si5351_detect(void);        // Si5351A or SMC5351A, see below
+
 #ifdef ENABLE_SI5351_TIMINGS
 // For debug
 uint16_t timings[8]={
@@ -157,6 +159,7 @@ void
 si5351_init(void)
 {
   const uint8_t *p = si5351_configs;
+  si5351_detect();                      // before Thread1 exists: no I2C contention
   while (*p) {
     uint8_t len = *p++;
     si5351_bulk_write(p, len);
@@ -508,12 +511,79 @@ CONST_BAND band_strategy_t band_strategy_36H_MS5351[] = {
   {           11, SI5351_FIXED_MULT,{ 4},11,13, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_8MA, 95, 95, 11*12*4}  // 10};
 };
 #endif
+
+#if defined(NANOVNA_F303)
+// Mode for H4 board and SMC5351A installed (see si5351_detect()). Limits from
+// the tinyGPSDO firmware, measured there with a counter on one SMC5351A:
+// - the VCO locks up to 990 MHz (not 995), so it is kept within 150..950 MHz;
+//   the Si5351 table runs it up to 1200 MHz, which this part cannot do;
+// - a fractional divider below 6 is taken as 8 plus the fraction; 6 and up
+//   measured fine, but like the tinyGPSDO planner this table keeps fractional
+//   dividers >= 8 and otherwise uses exactly 4, 6 or 8; at most 2046.
+// So: PLLA 832 MHz up to 103.9 MHz (divider >= 8.0), then VCO = 8 f, 6 f and
+// 4 f up to 237 MHz, and above that the LO's odd harmonics, each band ending
+// where its VCO reaches ~950 MHz. All edges are absolute: THRESHOLD does not
+// apply. Band edges compare against f + 8.05 kHz; the LO is f + IF.
+CONST_BAND band_strategy_t band_strategy_H4_SMC5351[] = {
+  {           0U,                0, { 0}, 0, 0,                            -1,                            -1, -1, -1,       1}, // 0
+  {       26000U, SI5351_FIXED_PLL, { 8}, 1, 1, SI5351_CLK_DRIVE_STRENGTH_2MA, SI5351_CLK_DRIVE_STRENGTH_2MA,  0,  0,       1}, // 1 PLLA 208 MHz
+  {   103900000U, SI5351_FIXED_PLL, {32}, 1, 1, SI5351_CLK_DRIVE_STRENGTH_2MA, SI5351_CLK_DRIVE_STRENGTH_2MA, 20, 20,       1}, // 2 PLLA 832 MHz
+  {   118700000U, SI5351_FIXED_MULT,{ 8}, 1, 1, SI5351_CLK_DRIVE_STRENGTH_4MA, SI5351_CLK_DRIVE_STRENGTH_4MA,  0,  0,       1}, // 3 VCO 831-950
+  {   158000000U, SI5351_FIXED_MULT,{ 6}, 1, 1, SI5351_CLK_DRIVE_STRENGTH_4MA, SI5351_CLK_DRIVE_STRENGTH_4MA,  0,  0,       1}, // 4 VCO 712-948
+  {   237000000U, SI5351_FIXED_MULT,{ 4}, 1, 1, SI5351_CLK_DRIVE_STRENGTH_4MA, SI5351_CLK_DRIVE_STRENGTH_4MA,  0,  0,       1}, // 5 VCO 632-948
+  {   300000000U, SI5351_FIXED_MULT,{ 8}, 5, 3, SI5351_CLK_DRIVE_STRENGTH_4MA, SI5351_CLK_DRIVE_STRENGTH_4MA, 40, 40,   3*5*4}, // 6 LO x3, VCO 632-800
+  {   460000000U, SI5351_FIXED_MULT,{ 6}, 5, 3, SI5351_CLK_DRIVE_STRENGTH_4MA, SI5351_CLK_DRIVE_STRENGTH_4MA, 40, 40,   3*5*4}, // 7 LO x3, VCO 600-920
+  {   600000000U, SI5351_FIXED_MULT,{ 4}, 5, 3, SI5351_CLK_DRIVE_STRENGTH_4MA, SI5351_CLK_DRIVE_STRENGTH_4MA, 40, 40,   3*5*4}, // 8 LO x3, VCO 613-800
+  {   712000000U, SI5351_FIXED_MULT,{ 4}, 5, 3, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_4MA, 50, 50,   3*5*4}, // 9 LO x3, VCO 800-949
+  {  1187000000U, SI5351_FIXED_MULT,{ 4}, 7, 5, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_6MA, 70, 70,   5*7*4}, //10 LO x5, VCO 570-950
+  {  1662000000U, SI5351_FIXED_MULT,{ 4}, 9, 7, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_8MA, 70, 70,   7*9*4}, //11 LO x7, VCO 678-950
+  {  2137000000U, SI5351_FIXED_MULT,{ 4},11, 9, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_8MA, 85, 85,  9*11*4}, //12 LO x9, VCO 739-950
+  {  2612000000U, SI5351_FIXED_MULT,{ 4},13,11, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_8MA, 95, 95, 11*13*4}, //13 LO x11, VCO 777-950
+  {  3100000000U, SI5351_FIXED_MULT,{ 4},15,13, SI5351_CLK_DRIVE_STRENGTH_8MA, SI5351_CLK_DRIVE_STRENGTH_8MA, 95, 95, 13*15*4}  //14 LO x13, VCO 804-954, end of table
+};
+#endif
+
+// ---- Si5351A or SMC5351A ----------------------------------------------------
+// The SMC5351A (Hangzhou Semistron, also sold as SJWCH5351A-GT, "SWC5351" in
+// NanoVNA firmware) copies the Si5351A: same address, register map and pinout,
+// no ID register, same REVID. Reserved registers 5 and 6, which nothing writes,
+// read swapped: Si5351A FF 00, SMC5351A 00 FF. Found by the tinyGPSDO firmware
+// (si5351.cpp, si5351_detect()) and confirmed there on three boards; 184-185
+// (60 60 / 17 17) are a second candidate, shown but not used. Anything else is
+// "unknown", and then the manual MODE setting chooses the plan.
+uint8_t si5351_chip = SI5351_CHIP_UNKNOWN;
+uint8_t si5351_id[4];                   // registers 5, 6, 184, 185 at boot
+
+// A third pattern exists: the tinyPFA on the bench (2026-12-08) reads 00 00 at
+// 5/6 and 00 00 at 184/185, with the reads verified (register 183 read back the
+// 0x40 this driver writes). Part not identified yet, so it stays "unknown".
+static void si5351_detect(void) {
+  static const uint8_t reg[2] = {5, 184};
+  i2c_receive(SI5351_I2C_ADDR, &reg[0], 1, &si5351_id[0], 2);   // reads auto-increment
+  i2c_receive(SI5351_I2C_ADDR, &reg[1], 1, &si5351_id[2], 2);
+  si5351_chip = (si5351_id[0] == 0xFF && si5351_id[1] == 0x00) ? SI5351_CHIP_SI5351  :
+                (si5351_id[0] == 0x00 && si5351_id[1] == 0xFF) ? SI5351_CHIP_SMC5351 :
+                                                                 SI5351_CHIP_UNKNOWN;
+}
+
+// Detected part, or the manual MODE choice with a '?' when not identified
+const char *si5351_chip_name(void) {
+  return si5351_chip == SI5351_CHIP_SI5351  ? "Si5351"  :
+         si5351_chip == SI5351_CHIP_SMC5351 ? "SMC5351" :
+         config._band_mode                  ? "MS5351?" : "Si5351?";
+}
+
+// The plan follows the detected part; t (the manual MODE setting) only decides
+// when it is not identified.
 void si5351_set_band_mode(uint16_t t) {
 #if defined(NANOVNA_F303)
-  band_s = t ? band_strategy_36H_MS5351 : band_strategy_H4_SI5351; // !!!! no test MS5351 on H4 board
+  band_s = si5351_chip == SI5351_CHIP_SMC5351 ? band_strategy_H4_SMC5351 :
+           (si5351_chip == SI5351_CHIP_SI5351 || !t) ? band_strategy_H4_SI5351 :
+                                                       band_strategy_36H_MS5351; // !!!! no test MS5351 on H4 board
 #else
   band_s = t ? band_strategy_36H_MS5351 : band_strategy_33H_SI5351;
 #endif
+  si5351_reset_cache();                 // the band index means another band now
 }
 
 uint32_t
@@ -661,8 +731,23 @@ si5351_set_frequency(uint32_t freq, uint8_t drive_strength)
           si5351_setupMultisynth( FREQ_CHANNEL, fdiv, 0, 1, SI5351_R_DIV_1,  ds | SI5351_CLK_PLL_SELECT_B);
 #endif
       }
-      // Calculate CH2 freq = CLK2_FREQUENCY, depend from calculated before CH1 PLLB = (freq/mul)*fdiv
-      si5351_set_frequency_fixedpll(AUDIO_CODEC_CHANNEL, (uint64_t)freq * fdiv, CLK2_FREQUENCY * mul, SI5351_R_DIV_1, SI5351_CLK_DRIVE_STRENGTH_2MA | SI5351_CLK_PLL_SELECT_B);
+      // CH2, the codec clock (CLK2_FREQUENCY), comes from PLLB. Only the
+      // internal side channel retunes PLLB in these bands, to (freq/mul)*fdiv.
+      // Without it PLLB must be put where the fixed-PLL bands keep it
+      // (PLL_N_2 * xtal) at a band change (a side channel toggle resets the
+      // cache, so that counts as one). Computing CLK2 as if PLLB were at
+      // freq*fdiv anyway gave the codec ~7.56 MHz at 110 MHz: the ADC ran at
+      // ~181 kHz, the IF missed the DSP, and every band above 101 MHz lost
+      // 30-55 dB (measured 2026-12-08 with a tinyGDO on both inputs).
+#ifdef SIDE_CHANNEL
+      if (VNA_MODE(VNA_MODE_INTERNAL_SIDE))
+        si5351_set_frequency_fixedpll(AUDIO_CODEC_CHANNEL, (uint64_t)freq * fdiv, CLK2_FREQUENCY * mul, SI5351_R_DIV_1, SI5351_CLK_DRIVE_STRENGTH_2MA | SI5351_CLK_PLL_SELECT_B);
+      else
+#endif
+      if (current_band != band) {
+        si5351_setupPLL(SI5351_REG_PLL_B, PLL_N_2, 0, 1);
+        si5351_set_frequency_fixedpll(AUDIO_CODEC_CHANNEL, config._xtal_freq * PLL_N_2, CLK2_FREQUENCY, SI5351_R_DIV_1, SI5351_CLK_DRIVE_STRENGTH_2MA | SI5351_CLK_PLL_SELECT_B);
+      }
       delay= DELAY_BAND_3_4;
       break;
   }

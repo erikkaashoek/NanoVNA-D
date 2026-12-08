@@ -85,6 +85,12 @@ int  si5351_set_frequency(uint32_t freq, uint8_t drive_strength);
 void si5351_set_power(uint8_t drive_strength);
 void si5351_set_band_mode(uint16_t t);
 
+// Synthesizer part, detected at boot from reserved registers 5/6 (si5351.c)
+enum { SI5351_CHIP_UNKNOWN = 0, SI5351_CHIP_SI5351, SI5351_CHIP_SMC5351 };
+extern uint8_t si5351_chip;
+extern uint8_t si5351_id[4];            // registers 5, 6, 184, 185 at boot
+const char *si5351_chip_name(void);
+
 // Defug use functions
 void si5351_bulk_write(const uint8_t *buf, int len);
 void si5351_set_timing(int i, int v);

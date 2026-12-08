@@ -5,8 +5,8 @@ Many of the commands will give some usage info when entered without parameters
 
 *'''data''' Don't use this command
 *'''frequencies''' Don't use this command
-*'''freq <frequency>''' sets the input frequency, must be within 1 Hz of the actual input frequencies. Can be between 1 MHz and 100 MHz
-*'''sweep''' Don't use this command
+*'''freq <frequency>''' Don't use this command: it sets the synthesizer once and pauses the measurement, and "resume" goes back to the old frequency. Use "sweep"
+*'''sweep <frequency> <frequency>''' sets the input frequency in Hz (the same value twice), as MEASURE/FREQ does. Without a value it shows the frequency. Do not use "sweep cw" or "sweep center", they set a wrong frequency
 *'''tau <time>''' sets the tau in seconds
 *'''log''' sets what to log to which destination
 *'''null''' nulls the measured phase
@@ -44,7 +44,7 @@ Many of the commands will give some usage info when entered without parameters
 *'''usart''' Don't use this command
 *'''vbat_offset''' sets or reads the vbat in millivolts
 *'''help''' lists the available commands
-*'''info''' provides some info about the device
+*'''info''' provides some info about the device. The last line names the synthesizer chip recognised at start-up
 *'''version''' shows some version info
 *'''color''' sets or reads the color palette entries
 *'''i2c''' Don't use this command
