@@ -1308,7 +1308,10 @@ void load_default_properties(void)
   current_props._measure   = 0;
   current_props._fft_mode  = FFT_OFF;
   current_props.tau = 50;
-  current_props.decimation = 5;
+  // Only the first tau/decimation of each tau is averaged into the phase, so the
+  // first ADEV points are not biased low by phase averaging. 2 leaves white FM
+  // 13% and flicker FM 6% low at tau0, with a sqrt(5/2) lower floor than 5.
+  current_props.decimation = 2;
   current_props.log_type = LOG_UNWRAPPED_PHASE;
 
 
@@ -1632,8 +1635,8 @@ void i2s_align(void)
 
 #ifdef __STREAM_MODES__
 #ifdef __USB_AUDIO__
-// IF used while streaming audio, and the user's value saved across the switch.
-// Same rate/8 ratio as the 192kHz default of 24kHz.
+// IF used while streaming audio (rate/8 = 6 kHz), and the user's value saved
+// across the switch.
 #define STREAM_AUDIO_IF  (USB_AUDIO_RATE / 8)
 static int32_t saved_if;
 
@@ -1712,14 +1715,17 @@ void set_stream_mode(uint8_t mode)
     // the DMA by a half word and swaps L/R for good, so stop it first.
     stopI2S();
     tlv320aic3204_set_rate(now_low);
+#ifdef __ADC_EXPERIMENT__
+    adc_rate = AUDIO_ADC_FREQ;          // the patch tables undo any "adc" setting
+#endif
     initI2S(rx_buffer, I2S_DMA_SIZE);
     i2s_align();                        // the restart can swap the channels
     // The audio stream samples four times slower, so an IF chosen for the
     // 192kHz codec sits at or beyond its Nyquist and returns nothing usable.
     // Move it on the way in and put the user's value back on the way out.
     // Measured response over 4..64kHz is flat within ~9dB with S/N ~95-99dB
-    // either way, so the exact value is not critical; STREAM_AUDIO_IF keeps
-    // the same rate/8 ratio the 192kHz default (24kHz) already uses.
+    // either way, so the exact value is not critical; STREAM_AUDIO_IF is
+    // rate/8, well inside the audio band.
     if (now_low) {
       saved_if = IF_OFFSET;
       si5351_set_frequency_offset(STREAM_AUDIO_IF);
@@ -2533,7 +2539,7 @@ void set_tau(float tau){
   else
     config._bandwidth -= SAMPLE_OVERHEAD;
 #else
-  current_props.tau = (tau * (float) AUDIO_ADC_FREQ / (float) AUDIO_SAMPLES_COUNT + (config._bandwidth-1)) / config._bandwidth;
+  current_props.tau = (tau * (float) ADC_RATE / (float) AUDIO_SAMPLES_COUNT + (config._bandwidth-1)) / config._bandwidth;
   if (current_props.tau < 1)
     current_props.tau = 1;
   if (current_props.decimation > current_props.tau)
@@ -2557,7 +2563,7 @@ void set_tau(float tau){
 }
 
 float get_tau(void){
-  return ( current_props.tau * (config._bandwidth + SAMPLE_OVERHEAD)) * (float)AUDIO_SAMPLES_COUNT / (float) AUDIO_ADC_FREQ;
+  return ( current_props.tau * (config._bandwidth + SAMPLE_OVERHEAD)) * (float)AUDIO_SAMPLES_COUNT / (float) ADC_RATE;
 }
 
 void reset_sweep(void) {
@@ -3545,6 +3551,53 @@ VNA_SHELL_FUNCTION(cmd_i2c){
 }
 #endif
 
+#ifdef __ADC_EXPERIMENT__
+uint32_t adc_rate = AUDIO_ADC_FREQ;
+uint8_t  adc_window;
+/*
+ * adc {rate} {aosr} {prb} [window]: run the codec at another rate, AOSR and
+ * processing block (PRB_Rn), NORMAL mode only. MADC = 49.152 MHz / (rate * aosr),
+ * so ADC_MOD_CLK = rate * aosr. Tau in seconds is kept. Boot or "adc 192000 64 7"
+ * restores the default.
+ */
+VNA_SHELL_FUNCTION(cmd_adc)
+{
+  if (argc < 3 || stream_mode != STREAM_NORMAL) {
+    shell_printf("usage: adc {rate} {aosr} {prb} [0 hann|1 flat]" VNA_SHELL_NEWLINE_STR
+                 "current: %u %u %u %u, gain %d %d, level %.2f %.2f" VNA_SHELL_NEWLINE_STR,
+                 adc_rate, tlv320aic3204_read_reg(0, 0x14), tlv320aic3204_read_reg(0, 0x3d),
+                 adc_window, l_gain, r_gain, level_a, level_b);
+    return;
+  }
+  uint32_t rate = my_atoui(argv[0]);
+  uint32_t aosr = my_atoui(argv[1]);
+  uint32_t dosr = rate > 192000 ? 32 : 64;
+  if (rate < 8000 || rate > 384000 || aosr < 8 || aosr > 128) goto bad;
+  uint32_t madc = 49152000 / (rate * aosr);
+  uint32_t mdac = 49152000 / (rate * dosr);
+  uint32_t bclk = 49152000 / (rate * 32);
+  if (madc * rate * aosr != 49152000 || mdac * rate * dosr != 49152000 ||
+      bclk * rate * 32 != 49152000 || madc > 127 || mdac > 127 || bclk > 127) goto bad;
+  float tau = get_tau();
+  adc_window = argc > 3 ? my_atoui(argv[3]) : 0;
+  stopI2S();
+  tlv320aic3204_set_clocks(mdac, dosr, madc, aosr, my_atoui(argv[2]), bclk);
+  adc_rate = rate;
+  chThdSleepMilliseconds(20);
+  initI2S(rx_buffer, I2S_DMA_SIZE);
+  i2s_align();
+  generate_DSP_Table(IF_OFFSET);
+  set_tau(tau);
+  reset_dsp_accumerator();
+  reset_averaging();
+  tau_current = 0;
+  wait_count  = 0;
+  return;
+bad:
+  shell_printf("bad rate/aosr" VNA_SHELL_NEWLINE_STR);
+}
+#endif
+
 #ifdef ENABLE_BAND_COMMAND
 VNA_SHELL_FUNCTION(cmd_band){
   static const char cmd_sweep_list[] = "mode|freq|div|mul|omul|pow|opow|l|r|lr|adj";
@@ -3939,6 +3992,9 @@ static const VNAShellCommand commands[] =
 #endif
 #ifdef ENABLE_I2C_COMMAND
     {"i2c"         , cmd_i2c         , CMD_WAIT_MUTEX},
+#endif
+#ifdef __ADC_EXPERIMENT__
+    {"adc"         , cmd_adc         , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI},
 #endif
 #ifdef ENABLE_SI5351_REG_WRITE
     {"si"          , cmd_si5351reg   , CMD_WAIT_MUTEX},

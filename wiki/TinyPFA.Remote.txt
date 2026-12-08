@@ -27,6 +27,7 @@ Many of the commands will give some usage info when entered without parameters
 *'''mode normal|bulk|audio|pn''' selects the mode, see [[TinyPFA.Streaming|Streaming Modes]] and [[TinyPFA.PhaseNoise|Phase Noise Mode]]
 *'''pn''' lists the phase noise measurement, one line per point with the offset in Hz and L(f) in dBc/Hz. '''pn restart''', '''pn floor [off]''' and '''pn correct [off]''' restart the measurement, store or clear the floor and switch the floor correction on or off
 *'''gain <A> [<B>]''' sets the input gains (0-95, in 0.5 dB steps) and switches the automatic gain off. '''gain auto''' switches it on again, '''gain''' shows the current gains
+*'''adc <rate> <aosr> <prb> [<window>]''' for experiments only: runs the ADC at another sample rate, oversampling ratio and decimation filter until the next restart. '''adc''' shows the current setting. The default, '''adc 192000 64 7''', measured best
 *'''dfu''' restarts the tinyPFA in DFU mode for a [[FW|software update]]
 *'''msg <milliseconds> <text>''' displays <text> on the tinyPFA screen during <milliseconds>
 *'''save''' Don't use this command

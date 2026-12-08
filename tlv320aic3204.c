@@ -430,6 +430,35 @@ void tlv320aic3204_set_rate(bool low)
 }
 #endif
 
+#ifdef __ADC_EXPERIMENT__
+/*
+ * Rate, AOSR and decimation filter for the "adc" experiment command. NADC and
+ * NDAC stay 2 (ADC_CLK = DAC_CLK = 49.152 MHz). WCLK is DAC_fs, so the DAC
+ * dividers set the rate the I2S sees. The ADCs are powered down while the
+ * processing block and AOSR change, as the reference guide requires.
+ */
+void tlv320aic3204_set_clocks(uint8_t mdac, uint8_t dosr, uint8_t madc,
+                              uint8_t aosr, uint8_t prb, uint8_t bclk)
+{
+  const uint8_t data[] = {
+    0x00, 0x00,           // Page 0
+    0x51, 0x02,           // ADCs off
+    0x0b, 0x82,           // NDAC = 2
+    0x0c, 0x80 | mdac,
+    0x0d, 0x00,
+    0x0e, dosr,
+    0x12, 0x82,           // NADC = 2
+    0x13, 0x80 | madc,
+    0x14, aosr,
+    0x3d, prb,
+    0x1e, 0x80 | bclk,
+    0x51, 0xc2,           // ADCs on
+    0x00, 0x01,           // Page 1, assumed elsewhere
+  };
+  tlv320aic3204_config(data, sizeof(data)/2);
+}
+#endif
+
 void
 tlv320aic3204_write_reg(uint8_t page, uint8_t reg, uint8_t data)
 {

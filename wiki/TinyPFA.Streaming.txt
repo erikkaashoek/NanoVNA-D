@@ -7,7 +7,7 @@ Each input is mixed down to an intermediate frequency (IF) and sampled by a ster
 '''BULK STREAM'''
 
 * MODE/BULK STREAM, or '''mode bulk''' over USB.
-* The ADC samples at 192 kHz with a 24 kHz IF. The samples are sent over the USB serial port in blocks of 192 sample pairs, 1000 blocks per second.
+* The ADC samples at 192 kHz; the IF is the one set in MEASURE/SETTINGS/IF (8 kHz by default). The samples are sent over the USB serial port in blocks of 192 sample pairs, 1000 blocks per second.
 * Every block starts with an 8 byte header of four 16 bit little endian words: magic 0xA55A, a sequence number that counts sent blocks, a count of blocks dropped because the USB link fell behind, and the number of 16 bit samples that follow (384, A and B interleaved, A first).
 * Blocks are contiguous in time only when the sequence number goes up by one and the drop count is unchanged.
 * A program reading the stream must keep reading, and must send '''mode normal''' before closing the port. If it stops reading in the middle of the stream the tinyPFA can stop responding over USB until it is switched off and on.

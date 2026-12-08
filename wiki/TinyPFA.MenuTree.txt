@@ -13,14 +13,14 @@ Attach:tinyPFA_mode_menu.png
 * '''MEASURE'''
 ** '''FREQ''' set the expected input frequency
 ** '''TAU''' sets the measurement interval
-** '''DECIMATION''' sets the decimation factor used to reach the selected Tau: 1, 2, 5 (default), 10, 20, 50 or 100. A lower value suppresses the phase noise close to Tau. Set to 10 to have comparable phase bandwidth at equal starting Tau as PhaseStation.
+** '''DECIMATION''' sets the decimation factor used to reach the selected Tau: 1, 2 (default), 5, 10, 20, 50 or 100. A lower value suppresses the phase noise close to Tau. Set to 10 to have comparable phase bandwidth at equal starting Tau as PhaseStation.
 ** '''FFT''' the same menu as DISPLAY/FFT, see below
 ** '''NULL PHASE''' sets the measured phase to null
 ** '''NULL A FREQ''' calibrates the internal reference using the frequency measured at port A. This only needs to be done once and the calibration data will be stored in NVM. Useful when measuring frequencies using only port A. The accuracy of the internal reference is about 0.01 Hz.
 ** '''SETTINGS'''
 *** '''PLL''' enables the PLL that keeps the internal measurement frequency equal to the port 1 input frequency. For best measurements, do not disable
 *** '''SIDE CHANNEL''' enables a side channel 8 kHz above the target frequency to measure and correct for temperature induced phase errors.
-*** '''IF''' selects the intermediate frequency the inputs are converted to: 4, 8, 12, 16, 24 (default), 32, 40, 48, 64 or 96 kHz. Stored in the configuration. Leave at 24 kHz unless there is a reason to change it.
+*** '''IF''' selects the intermediate frequency the inputs are converted to: 4, 8 (default), 12, 16, 24, 32, 40, 48, 64 or 96 kHz. Stored in the configuration. Leave at 8 kHz unless there is a reason to change it: it gives the lowest phase noise, about half that of 24 kHz (the default before firmware v1.2.00-234) at 1 to 3 s.
 *** '''CORRECT PULLING''' experimental algorithm to correct leakage between the two inputs.
 *** '''MORE''' internal settings, do not change.
 * '''DISPLAY''' 

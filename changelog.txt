@@ -8,6 +8,29 @@ in their name, e.g. tinyPFA_v1.2.00-231-g8ee5a4b.bin. Older files are in the
 How to update: https://www.tinydevices.org/wiki/pmwiki.php?n=TinyPFA.FW
 
 
+v1.2.00-234  (2026-12-08)
+-------------------------
+- Lower phase noise: the default IF is now 8 kHz instead of 24 kHz. Measured
+  with one source on both inputs: about 1.5 dB lower noise floor, and about
+  half the phase noise at a tau of 1 to 3 s. In the phase noise mode it is
+  about 3 dB lower at 10 Hz. The IF is stored in the configuration, so a
+  tinyPFA that was set up before keeps its IF: select 8 kHz in
+  MEASURE/SETTINGS/IF.
+- The default decimation is now 2 instead of 5. Each phase reading now
+  averages more of tau, which lowers the noise of the readings by about a
+  third. The first ADEV point (at tau) can read a few percent low: about 6 %
+  for a typical oscillator, against about 1 % with 5. Set MEASURE/DECIMATION
+  to 5 or 10 for the previous behaviour. Switching the FFT off now also sets
+  decimation 2 (was 10).
+- Fixed: with a long tau (1 s and more) the phase readings carried extra noise
+  and a small offset that depended on the phase, caused by rounding in the
+  averaging. At a tau of 10 s this was up to 2.4 times the real noise and up
+  to 1 ps at 10 MHz.
+- New console command "adc", for experiments only: runs the ADC at another
+  sample rate and filter until the next restart. The default (192 kHz,
+  oversampling 64, filter B) measured best of all settings.
+
+
 v1.2.00-233  (2026-12-08)
 -------------------------
 - Fixed: measurements above about 101 MHz did not work. The input levels read

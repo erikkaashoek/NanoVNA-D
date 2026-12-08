@@ -51,7 +51,7 @@ Attach:2063_133643.png
 
 Default measurement setup:
 * Restart the tinyPFA to reset all settings to their defaults (or to the settings stored with CONFIG/SAVE CONFIG). Disabling the FFT mode may work but sometimes it is not sufficient.
-* The default setting with Tau = 0.1 s and Decimation set to 5 should be good starting point. Use Decimation 10 for a phase bandwidth comparable to a PhaseStation.
+* The default setting with Tau = 0.1 s and Decimation set to 2 should be good starting point. Use Decimation 10 for a phase bandwidth comparable to a PhaseStation.
 * Enable OUTPUT/USB LOG or OUTPUT/DISK LOG if needed
 * With USB LOG enabled and connected to a PC but no program reading the data active at the PC side, the tinyPFA will freeze after some seconds. The menu still works but every button press may take up to two seconds.
 

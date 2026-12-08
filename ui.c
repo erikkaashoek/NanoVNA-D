@@ -1036,7 +1036,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_transform_acb)
     apply_VNA_mode(VNA_MODE_SCROLLING, VNA_MODE_SET);
     apply_VNA_mode(VNA_MODE_WIDE, VNA_MODE_CLR);
     set_bandwidth(2);
-    current_props.decimation = 10;
+    current_props.decimation = 2;
     set_tau(0.1);     // shortest possible tau
     set_trace_type(0, TRC_DPHASE, 0);
     set_trace_type(3, TRC_RESIDUE, 0);
@@ -1293,7 +1293,7 @@ void apply_VNA_mode(uint16_t idx, uint16_t value) {
         si5351_set_frequency_offset(AUDIO_ADC_FREQ/4);      // 48kHz
         select_lever_mode(LM_FREQ_0);
       } else {
-        si5351_set_frequency_offset(AUDIO_ADC_FREQ/8);      // 24kHz
+        si5351_set_frequency_offset(FREQUENCY_OFFSET);      // the default IF
       }
       si5351_set_frequency(get_sweep_frequency(ST_START), current_props._power);
       break;

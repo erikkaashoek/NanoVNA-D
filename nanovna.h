@@ -238,13 +238,15 @@
 
 #elif AUDIO_ADC_FREQ_K == 192
 #define FREQUENCY_OFFSET_STEP    4000
-// For 192k ADC (sin_cos table in dsp.c generated for 8k, 12k, 16k, 20k, 24k if change need create new table )
+// For 192k ADC. 8 kHz measured best (CLAUDE.md "ADC rate, decimation filter and
+// IF"): 1.5 dB lower white floor than 24 kHz and half the phase noise at 1-3 s.
+// PN mode needs a multiple of 4 kHz.
 //#define FREQUENCY_IF_K         4
-//#define FREQUENCY_IF_K          8
-//#define FREQUENCY_IF_K         12 // <-----
+#define FREQUENCY_IF_K          8
+//#define FREQUENCY_IF_K         12
 //#define FREQUENCY_IF_K         16
 //#define FREQUENCY_IF_K         20
-#define FREQUENCY_IF_K         24
+//#define FREQUENCY_IF_K         24
 //#define FREQUENCY_IF_K         28
 
 #elif AUDIO_ADC_FREQ_K == 96
@@ -301,6 +303,19 @@ void reset_phase_unwrap(void);
 #define AUDIO_ADC_FREQ       (AUDIO_ADC_FREQ_K*1000)
 #define FREQUENCY_OFFSET     (FREQUENCY_IF_K*1000)
 
+/*
+ * ADC experiment ("adc" command in main.c): reprograms the codec rate, AOSR and
+ * decimation filter at runtime. The NORMAL mode DSP table, frequency readout and
+ * tau then follow ADC_RATE. Phase noise mode still assumes AUDIO_ADC_FREQ.
+ */
+#define __ADC_EXPERIMENT__
+#ifdef __ADC_EXPERIMENT__
+extern uint32_t adc_rate;
+extern uint8_t  adc_window;     // 0 Hann (default), 1 flat
+#define ADC_RATE adc_rate
+#else
+#define ADC_RATE AUDIO_ADC_FREQ
+#endif
 /*
  * Raw sample streaming modes (CONFIG -> MODE).
  *
@@ -680,6 +695,10 @@ void tlv320aic3204_write_reg(uint8_t page, uint8_t reg, uint8_t data);
 uint8_t tlv320aic3204_read_reg(uint8_t page, uint8_t reg);
 #ifdef __USB_AUDIO__
 void tlv320aic3204_set_rate(bool low);
+#endif
+#ifdef __ADC_EXPERIMENT__
+void tlv320aic3204_set_clocks(uint8_t mdac, uint8_t dosr, uint8_t madc,
+                              uint8_t aosr, uint8_t prb, uint8_t bclk);
 #endif
 
 /*

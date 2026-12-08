@@ -30,7 +30,7 @@ static sincos_t sincos_tbl2[AUDIO_SAMPLES_COUNT][2];
 #endif
 
 void generate_DSP_Table(int offset){
-  float audio_freq  = AUDIO_ADC_FREQ;
+  float audio_freq  = ADC_RATE;
   // N = offset * AUDIO_SAMPLES_COUNT / audio_freq; should be integer
   // AUDIO_SAMPLES_COUNT = N * audio_freq / offset; N - minimum integer value for get integer AUDIO_SAMPLES_COUNT
   // Bandwidth on one step = audio_freq / AUDIO_SAMPLES_COUNT
@@ -56,6 +56,12 @@ void generate_DSP_Table(int offset){
 #else
       sincos_tbl[i][0] = s*(float)(0x7ff0);
       sincos_tbl[i][1] = c*(float)(0x7ff0);
+#endif
+#ifdef __ADC_EXPERIMENT__
+    } else if (adc_window) {
+      // Flat, at the Hann window's mean gain so levels and the AGC agree
+      sincos_tbl[i][0] = s*32610.0f * 0.5f;
+      sincos_tbl[i][1] = c*32610.0f * 0.5f;
 #endif
     } else {
       sincos_tbl[i][0] = s*32610.0f * 0.5f * (1-cosf(2*VNA_PI*i/AUDIO_SAMPLES_COUNT)) ;
@@ -414,6 +420,7 @@ volatile int decimated_tau;
 extern float amp_a;
 extern float amp_b;
 phase_t unwrapped_samp_angle, unwrapped_ref_angle, unwrapped_delta_angle; // For unwrapping in one summation
+static phase_t delta_ref;               // first delta angle of the current tau
 phase_t last_samp_angle,last_ref_angle, last_delta_angle; // For frequency calculation, never restarted
 
 //#define LOG_SIZE    100
@@ -479,8 +486,12 @@ calculate_vectors(void)
   summed_delta_angle_increment += delta_angle_increment;         // no decimation on frequency
 
   UNWRAP_PHASE(delta_angle,unwrapped_delta_angle);
+  // Sum relative to the first vector of this tau. A float sum of values near
+  // +-0.5 grows to hundreds over a long tau and its rounding becomes noise.
+  if (gamma_count == 0)
+    delta_ref = delta_angle;
   if (gamma_count  < decimated_tau)
-    summed_delta_angle += delta_angle;
+    summed_delta_angle += delta_angle - delta_ref;
 #endif
 
 #ifdef SIDE_CHANNEL
@@ -563,7 +574,7 @@ calculate_gamma(phase_t gamma[MAX_MEASURED], uint16_t tau)
 
 
 #ifdef CALC_DELTA_ANGLE
-  gamma[D_PHASE] = summed_delta_angle/decimated_tau + null_phase;
+  gamma[D_PHASE] = summed_delta_angle/decimated_tau + delta_ref + null_phase;
   if (VNA_MODE(VNA_MODE_SIDE_CHANNEL) && level_sa > -30)
     gamma[D_PHASE] -= side_aver;
 #else
@@ -583,9 +594,9 @@ calculate_gamma(phase_t gamma[MAX_MEASURED], uint16_t tau)
       side_aver = (side_aver * S_AVER + temp) / (S_AVER + 1);
     gamma[S_PHASE] = side_aver;
   }
-  gamma[A_FREQ] = ((summed_ref_angle_increment / gamma_count) * (AUDIO_ADC_FREQ>>1) ) / ((config._bandwidth+SAMPLE_OVERHEAD) * AUDIO_SAMPLES_COUNT);
-  gamma[B_FREQ] = ((summed_samp_angle_increment / gamma_count) * (AUDIO_ADC_FREQ>>1) ) / ((config._bandwidth+SAMPLE_OVERHEAD) * AUDIO_SAMPLES_COUNT);
-  gamma[D_FREQ] = ((summed_delta_angle_increment / gamma_count) * (AUDIO_ADC_FREQ>>1) ) / ((config._bandwidth+SAMPLE_OVERHEAD) * AUDIO_SAMPLES_COUNT);
+  gamma[A_FREQ] = ((summed_ref_angle_increment / gamma_count) * (ADC_RATE>>1) ) / ((config._bandwidth+SAMPLE_OVERHEAD) * AUDIO_SAMPLES_COUNT);
+  gamma[B_FREQ] = ((summed_samp_angle_increment / gamma_count) * (ADC_RATE>>1) ) / ((config._bandwidth+SAMPLE_OVERHEAD) * AUDIO_SAMPLES_COUNT);
+  gamma[D_FREQ] = ((summed_delta_angle_increment / gamma_count) * (ADC_RATE>>1) ) / ((config._bandwidth+SAMPLE_OVERHEAD) * AUDIO_SAMPLES_COUNT);
 
 #endif
   if (!(VNA_MODE(VNA_MODE_WIDE))) {

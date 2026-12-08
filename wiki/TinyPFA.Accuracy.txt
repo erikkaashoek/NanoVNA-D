@@ -12,7 +12,7 @@ Thats is why the measurement accuracy is specified as better than 1e-12/(Tau in 
 So when you measure phase every ms you can expect the accuracy to be better the 1e-9
 
 '''Decimation'''
-Decimation is by default set to 5. Setting it to 10 makes the response to phase changes with frequencies close to the inverse of the measurement period comparable to a PhaseStation.
+Decimation is by default set to 2 (5 before firmware v1.2.00-234). Compared with 5 it lowers the measurement noise by about a third; the first ADEV point (at Tau) then reads about 6 % low for flicker FM and 13 % low for white FM, against 1.3 % and 5 % with 5. Setting it to 10 makes the response to phase changes with frequencies close to the inverse of the measurement period comparable to a PhaseStation.
 Setting the decimation to 1 reduces the measurement noise but does introduce some damping for phase change frequencies close to the inverse of the measurement period.
 This is best visible when measuring the ADEV. When decimation is set to 1 the ADV at the start of the plot will be a bit too optimistic. For best ADEV measurements the decimation should be set to 10.
 

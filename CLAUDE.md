@@ -28,16 +28,17 @@ sizeable change):
 
 | Resource | Total | Used | Free |
 |---|---|---|---|
-| Flash (`flash0`) | 142 KB | 106,100 B (73.0%) | 39,308 B (~38.4 KB) |
-| SRAM (`ram0`) | 40 KB | 37,488 B | 3,472 B to end of RAM, 3,440 B below the boot breadcrumb |
+| Flash (`flash0`) | 142 KB | 107,628 B (74.0%) | 37,780 B (~36.9 KB) |
+| SRAM (`ram0`) | 40 KB | 37,504 B | 3,456 B to end of RAM, 3,424 B below the boot breadcrumb |
 | USB packet memory (PMA) | 512 B | 500 B | 12 B |
 
 Measured after the main stack went 256 → 512 B and the process stack 512 →
 768 B (see "Stack space"), with the PN start-up AGC, LO centring, FLOOR
 CORRECT and the USB suspend fix plus its `usbdiag` ring (`USB_DIAG` in
 halconf.h: 972 B flash, mostly the command's format strings, and 232 B `.bss`;
-set it FALSE to get both back), and with the stacks shrunk by 400 B (see "Stack
-space"). The streaming modes cost ~1,900 B
+set it FALSE to get both back), with the stacks shrunk by 400 B (see "Stack
+space"), and with the `adc` experiment command (`__ADC_EXPERIMENT__` in
+nanovna.h: ~900 B flash, 5 B `.bss`). The streaming modes cost ~1,900 B
 flash and 800 B of `.bss` (almost all of it the shared `stream_buffer`). The
 phase noise mode costs ~6.1 KB flash (`pn.o` text is 5.2 KB, a third of it the
 panel drawing at `-Og` — the place to trim if flash gets tight) and 320 B of
@@ -302,9 +303,9 @@ new REV it serves the stale set and the change looks like it did nothing.
 
 `set_stream_mode()` swaps the IF automatically: entering AUDIO saves the user's
 value and switches to `USB_AUDIO_RATE/8` (6 kHz), leaving restores it. NORMAL and
-BULK both run the codec at 192 kHz where `rate/8` is 24 kHz, today's default, so
-only the audio path actually moves. Without this, an IF picked for 192 kHz sits
-at or beyond the 24 kHz audio Nyquist and the stream carries nothing usable.
+BULK keep the user's IF (default 8 kHz since 2026-12-08, 24 kHz before). Without
+this, an IF picked for 192 kHz can sit at or beyond the 24 kHz audio Nyquist and
+the stream carries nothing usable.
 
 **`cmd_offset` must retune the LO.** `si5351_set_frequency_offset()` only rebuilds
 the DSP table and invalidates the si5351 cache; the LO keeps the old offset until
@@ -394,7 +395,7 @@ Rules that are easy to break:
      AGC off and is kept; `gain auto` re-enables it and restarts PN.
   2. LO centring (always): see "Spurs at multiples of the IF offset" below.
   Changing the gain or the IF by hand mid-run steps the phase: restart after it.
-- The IF must be a multiple of 4 kHz (the 24 kHz default is) so each sub-block
+- The IF must be a multiple of 4 kHz (the 8 kHz default is) so each sub-block
   holds whole IF cycles and DC / 2·IF fall in nulls.
 - The beat must stay far below the 2 kHz unwrap limit; the header shows it.
 - Changing `sweep_points` restarts the averaging and clears a stored floor.
@@ -720,6 +721,91 @@ second per-channel argument was ignored.
 
 `ENABLE_STAT_COMMAND` does **not** compile — `cmd_stat` uses `DSP_WAIT`, whose
 expansion references `break_on_operation`, a parameter of `sweep()`.
+
+### ADC rate, decimation filter and IF: measured (2026-12-08)
+
+The experiment command `adc {rate} {aosr} {prb} [0 hann|1 flat]` (`__ADC_EXPERIMENT__`
+in nanovna.h, about 900 B of flash) reprograms the codec at runtime. NADC = NDAC = 2,
+MADC = 49.152 MHz / (rate·AOSR), and the I2S is restarted and realigned. The NORMAL
+mode DSP table, frequency readout and tau follow `ADC_RATE`. PN mode still assumes
+192 kHz, so use it in NORMAL mode only.
+
+Harness: [python/tools/pfa_adc.py](python/tools/pfa_adc.py) runs a JSON plan of
+configurations over the VCP. Reserve the unit in tinyMCP first.
+[python/tools/pfa_adc_analyze.py](python/tools/pfa_adc_analyze.py) prints, per
+run, the white floor, close-in L(f) bands and σ(tau) for each decimation.
+
+Method: one tinyGDO output split to both inputs, ≈ −3 dBFS. The AGC settles, then the
+gains are pinned. The unwrapped log is captured at tau 0.01 s with decimation 1, and
+longer taus are emulated by averaging groups of readings. The white floor implied
+by the 10 ms readings (ENBW 1.5/(2τ) for back-to-back Hann blocks) matched PN mode
+to 0.1 dB. Baseline repeats spread ±0.2 dB.
+
+- **ADC noise follows the modulator clock (rate × AOSR), not the sample rate or
+  the filter.** White B−A floor at PGA gain 0, where the ADC dominates, IF 10 kHz:
+  6.144 MHz −119.0 ± 0.3 dBc/Hz (48k/A128, 96k/B64, 96k/A64, 192k/C32), 12.288 MHz
+  −121.5 ± 0.25 (96k/A128, 192k/B64, 384k/C32), 24.6 MHz −117.6 (384k/B64; channel A
+  dead under the AGC) and −115.6 (192k/A128 at IF 24k).
+- **Keep 192 kHz / AOSR 64 / PRB_R7.** It runs ADC_MOD_CLK at 12.288 MHz, above TI's
+  6.758 MHz limit (SLAA557 table 2-25), yet it is the quietest setting. TI's in-spec
+  192 kHz setting (AOSR 32, filter C) is 2.5 dB worse in ADC noise and 0.5 dB worse
+  at the operating point. Filter A at AOSR 64 measures the same as B. 384k/C32 ties
+  with the default but has ADC_FS out of spec. 48 kHz is 0.9 dB worse: AOSR 128 is
+  the maximum, so it is stuck at 6.144 MHz.
+- At the operating point the ADC is only ~15–20 % of the noise. The rest is
+  input-referred: front end at IF 24k ≈ −128.6 dBc/Hz, ADC ≈ −136 dBc/Hz.
+- **The IF is the real lever.** The codec's own input noise sits after the
+  mixer-output roll-off (−3 dB ≈ 28 kHz), so a lower IF gives a better white floor.
+  Close-in noise also grows with the IF, whatever the harmonic aliasing (28 kHz,
+  which has none, is as bad as 24 kHz). 192k/B64, AGC, 120 s captures:
+
+  | IF | white | 0.05–0.2 Hz | 0.2–1 Hz | σ(1 s) dec 1 | σ(3 s) dec 1 |
+  |---|---|---|---|---|---|
+  | 4k | −129.5 | −116 | −120 | 1.1–1.3 µrad | 1.0 |
+  | **8k** | **−129.3** | **−119** | **−125** | **0.66–0.68** | **0.57–0.60** |
+  | 12k | −129.0 | −116 | −123 | 0.73–0.92 | 0.67–0.87 |
+  | 16k | −128.5 | −115 | −122 | 0.96 | 1.17 |
+  | 20k | −128.1 | −113…−116 | −120…−121 | 1.1 | 0.8–1.2 |
+  | 24k | −127.8 | −110…−114 | −118.6 | 1.3–1.5 | 1.2–1.5 |
+  | 28k | −127.2 | −111 | −118 | 1.45 | 1.45 |
+  | 48k | −124.9 | −100 | −107 | 6 | — |
+
+  At 4 kHz the codec's 1/f noise starts to show at 0.2–1 Hz. At 48 kHz (fs/4) the 3rd
+  harmonic also aliases onto the IF. **8 kHz is the best IF, and the default since
+  2026-12-08** (`FREQUENCY_IF_K` 8, was 24): against 24 kHz the white floor is
+  1.5 dB lower and σ at 1–3 s is halved (1 µrad = 16 fs at 10 MHz). The IF is part
+  of the saved config, so a unit with a saved 24 kHz keeps it until 8 kHz is picked
+  in the IF menu. Leaving WIDE mode now restores `FREQUENCY_OFFSET`, not rate/8.
+- **Decimation** (only the first tau/D of each tau is averaged into a phase reading)
+  trades the white-PM floor (∝ √D) against a low bias of the first ADEV points. The
+  ADEV variance at m·τ0 is a factor 1 − 1/(2mD) of the true value for white FM; the
+  simulation matched to 0.001. Flicker FM is biased about half as much. ADEV(τ0)
+  error for white / flicker FM: D=2 −13.5 / −6 %, D=3 −8.5 / −2.8 %, D=5 −5 / −1.3 %.
+  Measured σ(0.1 s) relative to D=5: D=1 0.45, D=2 0.63, D=3 0.78, exactly √(D/5).
+  **Default 2 since 2026-12-08** (was 5, and FFT OFF set 10, now also 2). Saved
+  properties (slot 0) keep their own value.
+- Combined effect at the new defaults (IF 8k, dec 2), one source on both inputs:
+  σ(0.1 s) 1.9 µrad and σ(1 s) 0.9 µrad, against 3.7 and 2.0 µrad at IF 24k / dec 5.
+  ADEV 5.3e-13 at 0.1 s, 6.0e-14 at 1 s, 5.8e-15 at 10 s. PN mode at 8 kHz: −130.0 at
+  10 Hz, −128.7 at 100 Hz, −129.5 dBc/Hz at 1 kHz.
+- A flat window instead of Hann gives 17 % lower σ at the same density. But once B
+  is a few Hz off A, the 2·IF image leaks in at several times the noise. Keep Hann.
+- **The B−A phase sum is accumulated relative to the first vector of each tau**
+  (`delta_ref` in [dsp.c](dsp.c), fixed 2026-12-08). The float `summed_delta_angle`
+  used to sum the raw values, which reach ±1 half-cycle, so at tau 10 s it grew to
+  ~1000 and its rounding became noise.
+  - Measured with both sums side by side on the same data, B−A set to several values
+    with a test offset. Old-sum error reading to reading (real noise in brackets):
+    - tau 0.1 s: 0.15 µrad (2.1).
+    - tau 1 s: 0.35–0.73 (0.9–1.1).
+    - tau 10 s: 1.1–2.7 (1.2–1.4). σ was up to 2.4× too high, plus a bias of up to
+      64 µrad (1 ps at 10 MHz) that depends on the phase value.
+  - Near −1 the old sum also hid real variation, like a dead zone, once its float
+    step exceeded the per-vector noise. At a B−A phase near 0 it was exact.
+  - The relative sum's own rounding is below 0.05 µrad.
+  - A simulation with a fixed B−A phase underestimated the effect 10×. The real
+    phase drifts by more than one float step between readings, so the rounding
+    error wanders.
 
 ## Display and UI rules
 
