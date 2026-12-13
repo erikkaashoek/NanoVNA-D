@@ -8,6 +8,13 @@ in their name, e.g. tinyPFA_v1.2.00-231-g8ee5a4b.bin. Older files are in the
 How to update: https://www.tinydevices.org/wiki/pmwiki.php?n=TinyPFA.FW
 
 
+v1.2.00-235  (2026-12-13)
+-------------------------
+- Fixed: without a USB cable connected, the tinyPFA could stay on a black screen
+  after CONFIG/CLEAR CONFIG or another restart, until it was switched off and on.
+  Present since at least v1.2.00-133. With USB connected it never happened.
+
+
 v1.2.00-234  (2026-12-08)
 -------------------------
 - Lower phase noise: the default IF is now 8 kHz instead of 24 kHz. Measured

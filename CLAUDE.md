@@ -125,6 +125,24 @@ Deepest paths at the current sizes:
   `pn_draw_panel` 176 B, `browser_draw_page` 176 B, and `chvprintf` 112 B behind
   every `lcd_printf` / `shell_printf`.
 
+**Every interrupt handler outside ChibiOS needs `OSAL_IRQ_PROLOGUE()` /
+`OSAL_IRQ_EPILOGUE()`.** The DMA handlers ([NANOVNA_STM32_F303/dma_v1.c](NANOVNA_STM32_F303/dma_v1.c),
+the I2S data at 1 kHz) and the EXTI handlers ([NANOVNA_STM32_F303/exti_v1.c](NANOVNA_STM32_F303/exti_v1.c))
+lacked them until 2026-12-13.
+- When the tick (priority 2) preempts such a handler and wakes a thread, the
+  tick's own epilogue sees a nested return and leaves the switch to the outer
+  handler. Without an epilogue the switch is lost.
+- The idle thread then spins forever (`b .`, no yield) with the woken thread
+  READY. Only another epilogued ISR rescues it: with USB connected the SOF does
+  so every ms; without USB nothing does.
+- Symptom: CLEAR CONFIG without USB restarted into a black screen, since at
+  least v1.2.00-133. `main` was READY in `i2s_align()`'s 30 ms sleep,
+  Thread1 not yet created, the PC in `_idle_thread`, and no fault.
+- Found with an ST-Link/V2 on SWD, using openocd 0.11 from ChibiStudio
+  (`interface/stlink.cfg`, `transport select hla_swd`, `target/stm32f3x.cfg`,
+  `reset_config none` to attach without a reset).
+- The F072 copies in `NANOVNA_STM32_F072/` have the same gap but are not built.
+
 The main stack was 256 B until phase noise mode overflowed it: `pn_isr`'s chain
 (Vector 8 + `i2s_lld_serve_rx_interrupt` 16 + `pn_isr` 96 + `dsp_process_sub` 56
 ≈ 176 B) + 104 B FPU frame + the tick (~40 B) ≈ 320 B. It ran for minutes and
