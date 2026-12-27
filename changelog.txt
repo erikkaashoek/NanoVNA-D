@@ -8,6 +8,24 @@ in their name, e.g. tinyPFA_v1.2.00-231-g8ee5a4b.bin. Older files are in the
 How to update: https://www.tinydevices.org/wiki/pmwiki.php?n=TinyPFA.FW
 
 
+v1.2.00-236  (2026-12-27)
+-------------------------
+- Fixed: SIDE CHANNEL did not work in v1.2.00-234 and v1.2.00-235 at their
+  default IF of 8 kHz. Switching it on now also sets the IF to 24 kHz if it is
+  8 kHz or lower; switching it off sets the default IF of 8 kHz.
+- Fixed: opening the USB serial port could fail with "A device attached to the
+  system is not functioning".
+- Fixed: the console could stop reacting while the USB serial port still opened,
+  until the tinyPFA was restarted. The screen and the measurement went on.
+- Fixed: in v1.2.00-234 and v1.2.00-235, opening the USB serial port could
+  change the ADC rate the tinyPFA calculates with. Tau and the frequencies were
+  then wrong until a restart. If you used one of these versions over USB, please
+  update.
+- Lower noise in normal mode: 1.4 dB better signal to noise ratio, about 15 %
+  less phase noise at short tau. At a tau of 1 s and more there is little
+  difference.
+
+
 v1.2.00-235  (2026-12-13)
 -------------------------
 - Fixed: without a USB cable connected, the tinyPFA could stay on a black screen

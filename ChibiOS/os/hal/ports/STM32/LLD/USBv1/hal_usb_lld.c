@@ -226,7 +226,15 @@ static void usb_serve_endpoints(USBDriver *usbp, uint32_t istr) {
   uint32_t epr = STM32_USB->EPR[ep];
   const USBEndpointConfig *epcp = usbp->epc[ep];
 
-  if ((istr & ISTR_DIR) == 0U) {
+  /* tinyPFA: a completed transmission is served before a received packet, not in
+     the order of ISTR_DIR, which reports the reception first when both are
+     pending. On EP0 that is the status stage of one request and the SETUP of the
+     next. EP0's IN and OUT states are one union: with the SETUP served first,
+     the late transmission saw the new reception as "0 of n bytes sent", sent
+     them and advanced the shared counter, and the data then landed n bytes past
+     its buffer (SET_LINE_CODING overwrote adc_rate) or EP0 stalled. Testing the
+     flags also ignores an event that is already served.*/
+  if ((epr & EPR_CTR_TX) != 0U) {
     /* IN endpoint, transmission.*/
     EPR_CLEAR_CTR_TX(ep);
 
@@ -236,7 +244,7 @@ static void usb_serve_endpoints(USBDriver *usbp, uint32_t istr) {
     } else {                        /* Transfer completed, invokes the callback.*/
       _usb_isr_invoke_in_cb(usbp, ep);
     }
-  } else {
+  } else if ((epr & EPR_CTR_RX) != 0U) {
     /* OUT endpoint, receive.*/
     EPR_CLEAR_CTR_RX(ep);
 

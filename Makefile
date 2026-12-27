@@ -92,10 +92,10 @@ endif
 # 0x100 overflowed in phase noise mode: pn_isr's chain (~176 B) plus the 104 B
 # FPU exception frame and the tick handler (priority 2, preempts the I2S ISR)
 # came to ~320 B. Check with "threads", which reports the high-water mark.
-# Static worst case: 176 B (pn_isr chain) + 104 B FPU frame + 56 B (USART1 ISR,
-# priority 2) = 336 B; measured peak 288 B. 0x190 leaves 64 B.
+# Static worst case: 176 B (pn_isr chain) + 104 B FPU frame + 144 B (USB ISR,
+# priority 2) = 424 B. 0x1F0 leaves 72 B.
 ifeq ($(USE_EXCEPTIONS_STACKSIZE),)
-  USE_EXCEPTIONS_STACKSIZE = 0x190
+  USE_EXCEPTIONS_STACKSIZE = 0x1F0
 endif
 #
 # Architecture or project specific options

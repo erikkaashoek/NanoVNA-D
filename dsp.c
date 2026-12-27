@@ -29,19 +29,40 @@ static sincos_t sincos_tbl[AUDIO_SAMPLES_COUNT][2];
 static sincos_t sincos_tbl2[AUDIO_SAMPLES_COUNT][2];
 #endif
 
+// Window for one block, mean 0.5 (what a Hann window has, so levels and the AGC
+// do not depend on the choice). l > 0: a (192-l) and an l sample boxcar convolved,
+// a trapezoid with double nulls at every multiple of fs/l. With l = 24 those are
+// 8 kHz apart: DC, 2*IF and the side channel 8 kHz below the IF all fall in one.
+// Noise bandwidth 1.09 bins against 1.5 for Hann, so 1.4 dB more SNR.
+static float dsp_window(int i, int l){
+  if (l == 0) return 0.5f * (1-cosf(2*VNA_PI*i/AUDIO_SAMPLES_COUNT));
+  int k = AUDIO_SAMPLES_COUNT-1 - i;          // last sample is 0
+  if (k > i+1) k = i+1;
+  if (k > l  ) k = l;
+  return (0.5f*AUDIO_SAMPLES_COUNT) * k / (l*(AUDIO_SAMPLES_COUNT-l));
+}
+
 void generate_DSP_Table(int offset){
   float audio_freq  = ADC_RATE;
+  int l = 0;                                  // Hann: nulls at every bin
+#ifdef __ADC_EXPERIMENT__
+  if (adc_window != 2)
+#endif
+  {                                           // trapezoid if its nulls fit the IF
+    if      ((offset*24) % ADC_RATE == 0) l = 24;
+    else if ((offset*48) % ADC_RATE == 0) l = 48;
+  }
   // N = offset * AUDIO_SAMPLES_COUNT / audio_freq; should be integer
   // AUDIO_SAMPLES_COUNT = N * audio_freq / offset; N - minimum integer value for get integer AUDIO_SAMPLES_COUNT
   // Bandwidth on one step = audio_freq / AUDIO_SAMPLES_COUNT
   float step = offset / audio_freq;
   float w = 0; //= step/2;
 #ifdef SIDE_CHANNEL
-  float step2 = (offset *2 / 3) / audio_freq;
+  float step2 = (offset - SIDE_CHANNEL_SHIFT) / audio_freq;
   float w2 = 0;
 #endif
   for (int i=0; i<AUDIO_SAMPLES_COUNT; i++){
-    float s, c;
+    float s, c, a = 32610.0f * dsp_window(i, l);
     vna_sincosf(w, &s, &c);
     // Unwindowed: the wide FFT modes, and phase noise, which splits the block
     // into sub-blocks and needs a flat weight across each (pn.c).
@@ -58,14 +79,14 @@ void generate_DSP_Table(int offset){
       sincos_tbl[i][1] = c*(float)(0x7ff0);
 #endif
 #ifdef __ADC_EXPERIMENT__
-    } else if (adc_window) {
-      // Flat, at the Hann window's mean gain so levels and the AGC agree
+    } else if (adc_window == 1) {
+      // Flat, at the same mean gain so levels and the AGC agree
       sincos_tbl[i][0] = s*32610.0f * 0.5f;
       sincos_tbl[i][1] = c*32610.0f * 0.5f;
 #endif
     } else {
-      sincos_tbl[i][0] = s*32610.0f * 0.5f * (1-cosf(2*VNA_PI*i/AUDIO_SAMPLES_COUNT)) ;
-      sincos_tbl[i][1] = c*32610.0f * 0.5f * (1-cosf(2*VNA_PI*i/AUDIO_SAMPLES_COUNT)) ;
+      sincos_tbl[i][0] = s*a;
+      sincos_tbl[i][1] = c*a;
     }
     w+=step;
 #ifdef SIDE_CHANNEL
@@ -79,8 +100,8 @@ void generate_DSP_Table(int offset){
     sincos_tbl2[i][1] = c*(float)(0x7ff0);
 #endif
 #else
-    sincos_tbl2[i][0] = s*32610.0f * 0.5f * (1-cosf(2*VNA_PI*i/AUDIO_SAMPLES_COUNT)) ;
-    sincos_tbl2[i][1] = c*32610.0f * 0.5f * (1-cosf(2*VNA_PI*i/AUDIO_SAMPLES_COUNT)) ;
+    sincos_tbl2[i][0] = s*a;
+    sincos_tbl2[i][1] = c*a;
 #endif
     w2+=step2;
 #endif

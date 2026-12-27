@@ -19,7 +19,7 @@ Attach:tinyPFA_mode_menu.png
 ** '''NULL A FREQ''' calibrates the internal reference using the frequency measured at port A. This only needs to be done once and the calibration data will be stored in NVM. Useful when measuring frequencies using only port A. The accuracy of the internal reference is about 0.01 Hz.
 ** '''SETTINGS'''
 *** '''PLL''' enables the PLL that keeps the internal measurement frequency equal to the port 1 input frequency. For best measurements, do not disable
-*** '''SIDE CHANNEL''' enables a side channel 8 kHz above the target frequency to measure and correct for temperature induced phase errors.
+*** '''SIDE CHANNEL''' enables a side channel 8 kHz above the target frequency to measure and correct for temperature induced phase errors. This needs an IF above 8 kHz: switching it on sets the IF to 24 kHz if it is 8 kHz or lower, switching it off sets the default IF of 8 kHz. (In firmware v1.2.00-234 and v1.2.00-235 set the IF to 24 kHz by hand.)
 *** '''IF''' selects the intermediate frequency the inputs are converted to: 4, 8 (default), 12, 16, 24, 32, 40, 48, 64 or 96 kHz. Stored in the configuration. Leave at 8 kHz unless there is a reason to change it: it gives the lowest phase noise, about half that of 24 kHz (the default before firmware v1.2.00-234) at 1 to 3 s.
 *** '''CORRECT PULLING''' experimental algorithm to correct leakage between the two inputs.
 *** '''MORE''' internal settings, do not change.

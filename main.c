@@ -245,7 +245,13 @@ static THD_FUNCTION(Thread1, arg)
     while (shell_function) {
       shell_function(shell_nargs - 1, &shell_args[1]);
       shell_function = 0;
+      // Under the kernel lock: an ISR in the middle of the wake-up let the shell
+      // run and wait for input, then the rest of it overwrote the shell's queue
+      // links. It was READY but in no list, and deaf until a restart.
+      osalSysLock();
       osalThreadDequeueNextI(&shell_thread, MSG_OK);
+      osalOsRescheduleS();
+      osalSysUnlock();
     }
     // Process UI inputs
     sweep_mode|= SWEEP_UI_MODE;
@@ -3563,7 +3569,7 @@ uint8_t  adc_window;
 VNA_SHELL_FUNCTION(cmd_adc)
 {
   if (argc < 3 || stream_mode != STREAM_NORMAL) {
-    shell_printf("usage: adc {rate} {aosr} {prb} [0 hann|1 flat]" VNA_SHELL_NEWLINE_STR
+    shell_printf("usage: adc {rate} {aosr} {prb} [0 trapezoid|1 flat|2 hann]" VNA_SHELL_NEWLINE_STR
                  "current: %u %u %u %u, gain %d %d, level %.2f %.2f" VNA_SHELL_NEWLINE_STR,
                  adc_rate, tlv320aic3204_read_reg(0, 0x14), tlv320aic3204_read_reg(0, 0x3d),
                  adc_window, l_gain, r_gain, level_a, level_b);
@@ -4239,10 +4245,12 @@ static void VNAShell_executeLine(char *line)
     if ((cmd_flag & CMD_RUN_IN_UI) && (sweep_mode&SWEEP_UI_MODE)) cmd_flag&=~CMD_WAIT_MUTEX;
     // Wait
     if (cmd_flag & CMD_WAIT_MUTEX) {
+      osalSysLock();                      // see the wake-up in Thread1
       shell_function = scp->sc_function;
       if (scp->flags & CMD_BREAK_SWEEP) operation_requested|=OP_CONSOLE;
       // Wait execute command in sweep thread
       osalThreadEnqueueTimeoutS(&shell_thread, TIME_INFINITE);
+      osalSysUnlock();
 //      do {
 //        chThdSleepMilliseconds(10);
 //      } while (shell_function);

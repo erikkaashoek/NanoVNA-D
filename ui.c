@@ -1297,6 +1297,10 @@ void apply_VNA_mode(uint16_t idx, uint16_t value) {
       }
       si5351_set_frequency(get_sweep_frequency(ST_START), current_props._power);
       break;
+    case VNA_MODE_SIDE_CHANNEL:         // on raises a too low IF, off restores the default
+      si5351_set_frequency_offset(VNA_MODE(VNA_MODE_SIDE_CHANNEL) ? IF_OFFSET : FREQUENCY_OFFSET);
+      si5351_set_frequency(get_sweep_frequency(ST_START), current_props._power);
+      break;
     case VNA_MODE_INTERNAL_SIDE:
       si5351_disable_output();
       update_frequencies();

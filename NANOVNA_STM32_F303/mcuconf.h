@@ -267,7 +267,14 @@
  */
 #define STM32_USB_USE_USB1                  TRUE
 #define STM32_USB_LOW_POWER_ON_SUSPEND      FALSE
-#define STM32_USB_USB1_LP_IRQ_PRIORITY      3
+/* Above the I2S DMA (3), whose DSP runs for up to 0.8 ms. The peripheral drops a
+   SETUP without any handshake while the previous EP0 packet is still unserved,
+   and the host, which sends it within 0.1 ms, gives up after three quick tries:
+   "A device attached to the system is not functioning".*/
+#define STM32_USB_USB1_LP_IRQ_PRIORITY      2
+/* Must equal the LP priority: both handlers serve every endpoint, so neither may
+   interrupt the other. The driver's default is 13.*/
+#define STM32_USB_USB1_HP_IRQ_PRIORITY      2
 /* Needed by the USB Audio capture endpoint, see __USB_AUDIO__ in nanovna.h.*/
 #define STM32_USB_USE_ISOCHRONOUS           TRUE
 

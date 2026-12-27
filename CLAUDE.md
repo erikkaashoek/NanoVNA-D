@@ -28,8 +28,8 @@ sizeable change):
 
 | Resource | Total | Used | Free |
 |---|---|---|---|
-| Flash (`flash0`) | 142 KB | 107,628 B (74.0%) | 37,780 B (~36.9 KB) |
-| SRAM (`ram0`) | 40 KB | 37,504 B | 3,456 B to end of RAM, 3,424 B below the boot breadcrumb |
+| Flash (`flash0`) | 142 KB | 107,936 B (74.2%) | 37,472 B (~36.6 KB) |
+| SRAM (`ram0`) | 40 KB | 37,600 B | 3,360 B to end of RAM, 3,328 B below the boot breadcrumb |
 | USB packet memory (PMA) | 512 B | 500 B | 12 B |
 
 Measured after the main stack went 256 → 512 B and the process stack 512 →
@@ -60,7 +60,7 @@ these live at the top of it:
   `__early_init` breaks silently.
 - `BOOT_MAGIC_SEEN_ADDRESS` (the `dfu status` breadcrumb) is 16 bytes below
   that, **0x20009FE0**. That is the real ceiling for `.bss`.
-- The stacks are at the *bottom* of RAM (0x20000000–0x20000410), not the top, so
+- The stacks are at the *bottom* of RAM (0x20000000–0x20000470), not the top, so
   they are not the thing that constrains `.bss`.
 
 ## Stack space: check it after every change
@@ -72,8 +72,8 @@ USB problem.
 
 | Stack | Where | Size | Used by | Static worst case | Measured peak |
 |---|---|---|---|---|---|
-| Main / exceptions (MSP) | 0x20000000–0x20000190 | 400 B (`USE_EXCEPTIONS_STACKSIZE`) | every ISR, nested ones included | 336 B | 256 B |
-| Process (`main` thread) | 0x20000190–0x20000410 | 640 B (`USE_PROCESS_STACKSIZE`) | start-up, the shell loop and every shell command that is not `CMD_WAIT_MUTEX` | 336 + 220 = 556 B | 440 B |
+| Main / exceptions (MSP) | 0x20000000–0x200001F0 | 496 B (`USE_EXCEPTIONS_STACKSIZE`) | every ISR, nested ones included | 176 + 104 + 144 = 424 B | 384 B |
+| Process (`main` thread) | 0x200001F0–0x20000470 | 640 B (`USE_PROCESS_STACKSIZE`) | start-up, the shell loop and every shell command that is not `CMD_WAIT_MUTEX` | 336 + 220 = 556 B | 440 B |
 | Thread1 (`sweep`) | `waThread1` | 864 B + 268 B context/margin = 1136 B | UI, sweep / `pn_process`, drawing, `CMD_WAIT_MUTEX` commands | 832 + 220 = 1052 B | 760 B |
 
 Shrunk on 2026-11-29 from 512 / 768 / 1024 B (400 B of RAM back) after the static
@@ -104,8 +104,8 @@ How to check:
    - `--top N` lists the largest frames. `--redir A>B=C`, `--set F=N`,
      `--node`, `--exclude F` are what-ifs.
    - Threads: add ~220 B. Main stack: the deepest priority-3 chain + 104 B FPU frame
-     + the deepest priority-2 chain. The tick, USART1 and the touch ADC (priority 2)
-     preempt the I2S DMA, USB, SPI and I2C ISRs (priority 3).
+     + the deepest priority-2 chain. The tick, USB, USART1 and the touch ADC
+     (priority 2) preempt the I2S DMA, SPI and I2C ISRs (priority 3).
 2. **Single frames:** `-fstack-usage` is on, so `sort -u build/obj/*.su` lists
    every frame.
 3. **On the device:** exercise the change (including shell traffic), then run
@@ -120,7 +120,7 @@ Deepest paths at the current sizes:
   FatFs `f_open` + `dir_register` (136 + 136 B) creating the file.
 - **Main thread:** `reset dfu` drawing its message while screen mirroring sends it
   over USB.
-- **Main stack:** `pn_isr` preempted by the tick or USART1.
+- **Main stack:** `pn_isr` preempted by the USB ISR.
 - What costs the most: FatFs frames (`f_unlink` 256 B, `f_rename` 272 B),
   `pn_draw_panel` 176 B, `browser_draw_page` 176 B, and `chvprintf` 112 B behind
   every `lcd_printf` / `shell_printf`.
@@ -189,83 +189,42 @@ allocator reset only at bus reset ([hal_usb_lld.c](ChibiOS/os/hal/ports/STM32/LL
   any increase to an existing `wMaxPacketSize`, must be paid for by shrinking
   another. See the table in [usbcfg.c](usbcfg.c).
 
-### USB dead after a firmware update: a dropped wakeup leaves FSUSP set
+### USB lockups: two causes, both fixed 2026-12-27
 
-Symptom: after flashing, the device enumerates (Windows lists the composite
-device, the COM port and the audio function) but opening the port fails with
-"A device attached to the system is not functioning" — `SET_LINE_CODING` on EP0
-gets no answer — and writes get no reply. The firmware itself keeps running: the
-battery keeps it alive across a replug, and RAM state such as `agc off` survived.
-Only a replug (bus reset) brought USB back.
+Symptoms, first blamed on suspend/resume (2026-11): opening the port failed with "A
+device attached to the system is not functioning", or it opened but took no data
+until a restart, while the screen kept updating. `usbdiag`, a trace of every EP0
+event and an open/close loop showed no suspend involved, but EP0 served too late:
+the host sends the next SETUP 0.02-0.1 ms after a status stage, and the DSP in the
+I2S DMA ISR held off the USB ISR (both priority 3) for up to 0.8 ms.
 
-Cause, as far as the evidence goes: ChibiOS's USBv1 driver sets `CNTR_FSUSP` on
-SUSP, but on WKUP cleared it only if `FNR_RXDP` read 0 — a noise filter meant for
-`STM32_USB_LOW_POWER_ON_SUSPEND`, which is FALSE here. If the wakeup interrupt is
-serviced after the host's resume K-state has ended, RXDP samples live traffic,
-the wakeup is dropped, FSUSP stays set and the peripheral answers nothing (EP0
-included) while the driver sits in `USB_SUSPENDED` — and the shell only reads
-when the state is `USB_ACTIVE`.
+- **SETUP lost.** The peripheral drops a SETUP without any handshake while the
+  previous EP0 packet is unserved (CTR_RX set), and the host gives up after three
+  quick tries. Fix: USB priority 2 in [mcuconf.h](NANOVNA_STM32_F303/mcuconf.h).
+- **Wrong order.** With a finished status stage and the next SETUP both pending,
+  ISTR reports the SETUP first. EP0's IN and OUT states are one union, so the late
+  transmission advanced the counter of the new reception and SET_LINE_CODING
+  landed 7 bytes past `linecoding`: `adc_rate` read 450 (bytes C2 01 00 00 of
+  115200). Fix: `usb_serve_endpoints()` serves CTR_TX before CTR_RX.
+- The HP and LP handlers must have equal priority, as both serve every endpoint.
+  HP was left at the driver's default, 13.
+- USB now nests in the I2S ISR, which is why the exception stack grew to 496 B.
 
-Fix (`d07db22`): [hal_usb_lld.c](ChibiOS/os/hal/ports/STM32/LLD/USBv1/hal_usb_lld.c)
-clears FSUSP on every wakeup when LP mode is off (a genuinely idle bus raises SUSP
-again 3 ms later), and `usb_event()` restarts CDC receive on `USB_EVENT_WAKEUP`,
-because `sduDisconnectI()` on SUSPEND resets the queues and only
-`sduConfigureHookI()` restarts the receive transaction.
+Failed opens, at 0.1 s between close and open: 58 of 369 before the priority
+change, 0 of 426 after. Final build in PN mode, opening as fast as possible with a
+second device loading the bus: 0 of 5958. Control, a tinyGDO: 0 of 9202.
+FSUSP is still never set (`8ee5a4b`); harmless, but it was not the cause.
+Do not raise the I2S DMA to priority 2 or lengthen a priority 2 ISR.
 
-Status: unproven. A second "lockup" the same day (with `d07db22` running, in PN
-mode, ~15 min after boot) turned out to be a different failure: the screen was
-frozen too, i.e. the firmware had hung — the main-stack overflow described under
-"Stack space", not USB. The USB symptom itself came back on 2026-11-29 with
-`d07db22` and the bigger stacks running, the screen still updating: right after a
-BULK capture whose host script stopped the stream by sending `mode normal` and
-closing the port while blocks were still flowing; the next open failed. So the
-wakeup fix does not cover it. It is **not streaming-specific**: on 2026-11-29 a
-script that opened and closed the port around every command ran `mode pn`, waited
-150 s, read `pn`, `capture` and `gain` fine, then sent `mode normal` with only a
-3 s timeout, did not check that the reply arrived, and closed; the very next open
-failed the same way (release v1.2.00-228-g48edfa2, no BULK; screen kept updating).
-Then two cleaner observations on 2026-11-29 showed **no close-while-sending is
-needed — an idle device with the port closed locks up by itself**:
-- A replug at 12:03:12 enumerated fine (EP0 alive). The port stayed closed and
-  untouched; the first open at 12:08 failed.
-- A controlled test: reboot, then at 12:09:17 one session read every reply up to
-  `ch> ` and closed cleanly. The port stayed closed and idle for 6 min in NORMAL
-  mode, and the open at 12:15:26 failed.
-The Windows power plan has **USB selective suspend enabled**, so the prime suspect
-is the bus suspend → resume path (SUSP / WKUP handling, `usb_event` SUSPEND /
-WAKEUP). Counterpoint: a 150 s closed-port idle in PN mode reopened fine. Host
-scripts must still read every reply up to `ch> ` before closing. Nothing in
-`set_stream_mode()` touches USB.
-
-Code analysis (2026-11-29). Verified from the code:
-- The only state that silences the whole peripheral, EP0 included, while the CPU
-  runs is `CNTR_FSUSP` = 1. It is set on every SUSP and cleared only by WKUP or a
-  bus reset.
-- EP0 cannot wedge in software: every SETUP resets the EP0 state machine.
-- The LP ISR handles RESET → SUSP → WKUP in that order, from one ISTR read. A SUSP
-  that is pending alongside a RESET therefore sets FSUSP *after* the reset.
-- `_usb_wakeup()` sets USB_ACTIVE unconditionally. After a RESET+WKUP in one pass
-  that means ACTIVE with no endpoints configured: a real bug, but it would hang
-  rather than go quiet.
-- Close-while-sending only affects the CDC data endpoints. A write waits at most
-  `USB_WRITE_TIMEOUT` (100 ms, halconf.h) and returns short, so the "blocks
-  forever" comment in `stream_send_block()` is out of date.
-- The queues are reset on SUSPEND while a packet is still on EP1. When that
-  packet's completion arrives, `sduDataTransmitted()` releases a buffer from an
-  empty queue, so the counter wraps and stale buffers are resent.
-
-Proposed fix:
-- Never set FSUSP (without LP_MODE it saves nothing), and wake on the first SOF
-  while USB_SUSPENDED.
-- `_usb_wakeup()` restores ACTIVE / SELECTED / READY from the configuration and
-  address.
-- `sduDataTransmitted()` releases a buffer only if the queue is non-empty.
-
-Diagnostic: a small `.bss` ring of the RESET / SUSP / WKUP passes (ISTR, CNTR,
-RXDP/RXDM, state) plus the SETUPs, frozen at the first RESET with configuration
-≠ 0, i.e. the replug. Count USB events (reset / suspend /
-wakeup / configured) in RAM and
-read them back after the replug — the firmware survives it on battery.
+**Port opens but takes no data: the shell thread was lost, USB was fine.** Commands
+with `CMD_WAIT_MUTEX` run in Thread1, which then wakes the shell. Both the wait and
+the wake-up (`shell_thread` in [main.c](main.c)) called the kernel without
+`osalSysLock()`. An ISR in the middle of the wake-up let the shell run on and wait
+for input; the rest of the wake-up then overwrote its links. Seen with the
+ST-Link: `main` READY but linked to itself and in no list, an unread command in the
+input queue, both EP1 directions NAK. I and S class functions always need the
+lock. Loop of `adc` commands on one open port: deaf once in 4,401 before the fix,
+0 in 31,804 after.
 
 ## Streaming modes
 
@@ -589,7 +548,7 @@ magic-word route and just reboot on F303 — use the button once to get past the
 After the `:leave` the shell answers within ~2 s. The `bcdDevice` bump moved the
 VCP from COM18 to COM20; find it by VID 0483 / PID 5740 and USB serial "400"
 rather than assuming (another unit on this PC shares the VID/PID). If
-the port enumerates but will not open, see "USB dead after a firmware update".
+the port enumerates but will not open, see "USB lockup".
 
 ## Synthesizer: Si5351A or a clone, detected at boot
 
@@ -742,7 +701,7 @@ expansion references `break_on_operation`, a parameter of `sweep()`.
 
 ### ADC rate, decimation filter and IF: measured (2026-12-08)
 
-The experiment command `adc {rate} {aosr} {prb} [0 hann|1 flat]` (`__ADC_EXPERIMENT__`
+The experiment command `adc {rate} {aosr} {prb} [0 trapezoid|1 flat|2 hann]` (`__ADC_EXPERIMENT__`
 in nanovna.h, about 900 B of flash) reprograms the codec at runtime. NADC = NDAC = 2,
 MADC = 49.152 MHz / (rate·AOSR), and the I2S is restarted and realigned. The NORMAL
 mode DSP table, frequency readout and tau follow `ADC_RATE`. PN mode still assumes
@@ -806,8 +765,20 @@ to 0.1 dB. Baseline repeats spread ±0.2 dB.
   σ(0.1 s) 1.9 µrad and σ(1 s) 0.9 µrad, against 3.7 and 2.0 µrad at IF 24k / dec 5.
   ADEV 5.3e-13 at 0.1 s, 6.0e-14 at 1 s, 5.8e-15 at 10 s. PN mode at 8 kHz: −130.0 at
   10 Hz, −128.7 at 100 Hz, −129.5 dBc/Hz at 1 kHz.
-- A flat window instead of Hann gives 17 % lower σ at the same density. But once B
-  is a few Hz off A, the 2·IF image leaks in at several times the noise. Keep Hann.
+- **Window: a trapezoid since 2026-12-27** (`dsp_window()` in [dsp.c](dsp.c)), a 168
+  and a 24 sample boxcar convolved: double nulls every 8 kHz (DC, 2·IF, the side
+  channel) at a noise bandwidth of 1.09 bins against 1.5 for Hann. Measured 1.42 ±
+  0.05 dB better than Hann (predicted 1.39), six alternating pairs. An IF that is an
+  odd multiple of 4 kHz uses 144/48, nulls every 4 kHz; any other IF keeps Hann.
+  A flat window lets the 2·IF image in once B is a few Hz off A: do not use it.
+- **Side channel.** The tone is `SIDE_CHANNEL_SHIFT` (8 kHz) above the target, so 8 kHz
+  below the IF, to fall in a null of the regular channel's window. It therefore
+  needs an IF above 8 kHz: with SIDE CHANNEL on, `si5351_set_frequency_offset()`
+  raises a lower one to 24 kHz. v1.2.00-234 and -235 lacked this and were broken at
+  their 8 kHz default. INTERNAL SIDE puts its tone at +8050 Hz; the 50 Hz shows as
+  a ripple in 10 ms readings. Measured with a tone 14 dB down: 100 ms noise 2.37 ->
+  2.52 µrad. A deliberate phase error (input B gain step of 5 dB) went from 3.88 to
+  1.40°: it grows with the IF and the correction does not scale by IF/(IF - 8k).
 - **The B−A phase sum is accumulated relative to the first vector of each tau**
   (`delta_ref` in [dsp.c](dsp.c), fixed 2026-12-08). The float `summed_delta_angle`
   used to sum the raw values, which reach ±1 half-cycle, so at tau 10 s it grew to

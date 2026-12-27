@@ -311,7 +311,7 @@ void reset_phase_unwrap(void);
 #define __ADC_EXPERIMENT__
 #ifdef __ADC_EXPERIMENT__
 extern uint32_t adc_rate;
-extern uint8_t  adc_window;     // 0 Hann (default), 1 flat
+extern uint8_t  adc_window;     // 0 default (trapezoid, see dsp.c), 1 flat, 2 Hann
 #define ADC_RATE adc_rate
 #else
 #define ADC_RATE AUDIO_ADC_FREQ
@@ -657,6 +657,12 @@ void calculate_vectors(void);
 void fetch_amplitude(phase_t *gamma);
 void fetch_amplitude_ref(phase_t *gamma);
 void generate_DSP_Table(int offset);
+#ifdef SIDE_CHANNEL
+// The side tone is this far above the target, so this far below the IF: a null of
+// the regular channel's window. It needs an IF above the shift to exist at all.
+#define SIDE_CHANNEL_SHIFT   8000
+#define SIDE_CHANNEL_IF      24000      // used when the chosen IF is too low
+#endif
 #ifdef __PHASE_NOISE__
 // pn.c
 void  pn_enter(void);

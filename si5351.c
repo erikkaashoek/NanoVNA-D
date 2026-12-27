@@ -91,6 +91,12 @@ uint32_t si5351_get_frequency(void)
 void si5351_set_frequency_offset(int32_t offset)
 {
   si5351_reset_cache();
+#ifdef SIDE_CHANNEL
+  // At or below the shift the side tone falls on or below DC (v1.2.00-234 and 235
+  // had this at their 8 kHz default). USB audio runs no DSP and needs its low IF.
+  if (VNA_MODE(VNA_MODE_SIDE_CHANNEL) && offset <= SIDE_CHANNEL_SHIFT && stream_mode != STREAM_AUDIO)
+    offset = SIDE_CHANNEL_IF;
+#endif
   generate_DSP_Table(offset);
   IF_OFFSET = offset;
 }
@@ -617,7 +623,7 @@ si5351_set_frequency(uint32_t freq, uint8_t drive_strength)
   uint32_t rdiv = SI5351_R_DIV_1;
   uint32_t fdiv, pll_n;
   uint64_t ofreq = freq + IF_OFFSET;
-  freq += 8050;     // becomes side channel frequency, highest output frequency
+  freq += SIDE_CHANNEL_SHIFT + 50; // becomes side channel frequency, highest output frequency
 
 
   if (freq == current_freq &&  ((int)current_props.pll )== current_pll && config.xtal_offset == current_offset)
